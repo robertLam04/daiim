@@ -126,7 +126,7 @@ October 18 & 1.0 & Keira: Revised sections 5, 8, 10 based on comments from team 
 October 19 & 1.0 & Robert: Fix typos, add acronyms, add subtitle, remove instructions\\
 October 19 & 1.0 & Keira: Added requirement traceability to use cases. \\
 November 5 & 1.1 & Robert: Added commit-reveal scheme - aligned related requirements\\
-December 20 & 1.2 & Aidan: Changed reputation updates to compare predictions with third-party ground truth instead of the aggregated result. Limited scope to tasks whose ground truth becomes available later, and added ground truth recording and request resolution to the request lifecycle\\
+December 20 & 1.2 & Aidan: Changed reputation updates to compare predictions with third-party ground truth instead of the aggregated result. Limited scope to tasks whose ground truth becomes available later, and added ground truth recording and request resolution to the request lifecycle. Ground truth is checked against its source by DAIIM's off-chain ground truth relay, and the on-chain program accepts it only from that relay\\
 \bottomrule
 \end{tabularx}
 
@@ -291,6 +291,7 @@ Ground truth & The true value that a prediction is attempting to estimate, obser
 Ground truth source & A third party outside DAIIM, such as a weather service or market data provider, that reports ground truth values to DAIIM. Each task identifies its ground truth source; this document does not name specific sources.\\
 Resolution delay & The length of time, set in a task definition, from the creation of each of the task's inference requests to the request's resolution time.\\
 Resolution time & The time at which the ground truth for an inference request is expected to become available.\\
+Ground truth relay & The part of DAIIM's off-chain backend, operated by the DAIIM team, that obtains ground truth from each task's source, confirms that the value came from that source, and submits it to the on-chain program. It is the only party authorized to submit ground truth.\\
 Ground truth deadline & The latest time at which DAIIM records the ground truth for an inference request: its resolution time plus GROUND\_TRUTH\_WAIT\_PERIOD.\\
 Resolution & The step in which DAIIM updates provider reputations and distributes rewards for an inference request, after the request's ground truth is recorded or its ground truth deadline passes.\\
 Reputation & A score from 0 to 100 that DAIIM keeps for each provider on each task. It reflects how close the provider's past predictions were to the ground truth, and sets the weight of the provider's predictions in the aggregated result.\\
@@ -391,8 +392,8 @@ The system's goals are to:
     payments, provider staking and slashing, and provider rewards. 
     \item Execute the deterministic request state machine, including request
     creation, provider registration and per-task reputation, final
-    aggregation, recording of verified ground truth, reputation updates, and
-    reward calculation and distribution.
+    aggregation, recording of ground truth submitted by the authorized ground
+    truth relay, reputation updates, and reward calculation and distribution.
     \item Make transaction status and transaction records available for verification.
 \end{itemize}
 
@@ -402,8 +403,9 @@ meet.
 \begin{itemize}
     \item Publish the observed value for each inference request of the tasks that
     use it, after the request's resolution time.
-    \item Provide each value in a form that allows DAIIM to verify that it came
-    from the source.
+    \item Provide each value through an interface that allows DAIIM's ground
+    truth relay to confirm that the value came from the source, such as an
+    authenticated interface.
 \end{itemize}
 
 
@@ -413,7 +415,7 @@ meet.
 \subsubsection{Operating Context and Safety Significance}
 DAIIM is intended to be used as a web-based marketplace for requesting and evaluating AI inference results from multiple independent providers. Users submit inference requests through the system and receive aggregated predictions along with information about the contributing providers and the results they submitted. Blockchain technology is a required component of DAIIM, supporting transparent and verifiable records of marketplace activities, including provider stakes, payments, aggregated results, ground truth values, and reward distributions.
 DAIIM may be used in applications where reliable predictions are important, such as flood forecasting, where inaccurate or unavailable forecasts could delay warnings to people at risk. By combining predictions from multiple providers, the system aims to reduce dependence on any single provider and improve the reliability and availability of inference results. However, using multiple providers does not guarantee a correct result, as providers may submit inaccurate predictions or share similar sources of error.
-Although DAIIM does not directly control physical systems or make decisions on behalf of its users, its results may inform safety-critical applications where incorrect predictions could have serious consequences. Users are therefore responsible for validating aggregated results and determining whether they are sufficiently reliable for their intended use. The system must also account for risks such as provider collusion, unavailable providers, failed transactions, late, missing, or incorrect ground truth from the third-party source, and incorrect aggregation or reputation calculations, as these may affect the trustworthiness of its results and marketplace operations.
+Although DAIIM does not directly control physical systems or make decisions on behalf of its users, its results may inform safety-critical applications where incorrect predictions could have serious consequences. Users are therefore responsible for validating aggregated results and determining whether they are sufficiently reliable for their intended use. The system must also account for risks such as provider collusion, unavailable providers, failed transactions, late, missing, or incorrect ground truth from the third-party source or the ground truth relay, and incorrect aggregation or reputation calculations, as these may affect the trustworthiness of its results and marketplace operations.
 
 
 
@@ -913,7 +915,7 @@ weighted-median algorithm specified in Appendix~A
 \subsection{\ucref{UC_RecordGroundTruth}: Record the ground truth for an inference request}
 
 \textbf{Primary Actor}
-System (with the task's ground truth source)
+System (the ground truth relay, with the task's ground truth source)
 
 \textbf{Preconditions}
 \begin{itemize}
@@ -923,10 +925,11 @@ System (with the task's ground truth source)
 
 \textbf{Main Success Scenario}
 \begin{enumerate}
-\item System requests the ground truth for the inference request from the ground truth source identified in the task definition.
+\item The ground truth relay requests the ground truth for the inference request from the ground truth source identified in the task definition.
 \item The ground truth source reports the observed value.
-\item System submits the value to the on-chain program.
-\item The on-chain program verifies that the value was reported by the task's ground truth source, that the request's ground truth deadline has not passed, that no ground truth has already been recorded for the request, and that the value conforms to the task's output schema.
+\item The ground truth relay confirms that the value was reported by the task's ground truth source for the request's resolution time.
+\item The ground truth relay submits the value to the on-chain program, authorized as the ground truth relay.
+\item The on-chain program verifies that the value was submitted by the authorized ground truth relay, that the request's ground truth deadline has not passed, that no ground truth has already been recorded for the request, and that the value conforms to the task's output schema.
 \item The on-chain program records the ground truth and the time it was recorded.
 \item System displays the ground truth to the requester, along with the absolute difference between the ground truth and the final inference result.
 \item The on-chain program updates provider reputations for the request (\ucref{UC_UpdateReputation}).
@@ -934,10 +937,11 @@ System (with the task's ground truth source)
 
 \textbf{Alternative Flows}
 \begin{itemize}
-\item 2a. The ground truth source has not yet reported the value, or cannot be reached: System tries again later. Use case resumes at step 1.
+\item 2a. The ground truth source has not yet reported the value, or cannot be reached: The ground truth relay tries again later. Use case resumes at step 1.
 \item 2b. The ground truth deadline passes without a ground truth being recorded: The on-chain program records the request's ground truth as unavailable and does not change any provider's reputation for the request. System notifies the requester and the providers whose predictions were included in the aggregate. Rewards are distributed as in \ucref{UC_DistributeRewards}, and the use case ends.
-\item 4a. The value cannot be verified as coming from the task's ground truth source, or does not conform to the task's output schema: The on-chain program rejects the value and records nothing. Use case resumes at step 1.
-\item 4b. A ground truth has already been recorded for the request: The on-chain program rejects the value, and the recorded ground truth is unchanged.
+\item 3a. The ground truth relay cannot confirm that the value came from the task's ground truth source: The relay discards the value and does not submit it. Use case resumes at step 1.
+\item 5a. The value was not submitted by the authorized ground truth relay, or does not conform to the task's output schema: The on-chain program rejects the value and records nothing.
+\item 5b. A ground truth has already been recorded for the request: The on-chain program rejects the value, and the recorded ground truth is unchanged.
 \end{itemize}
 
 \textbf{Postconditions}
@@ -945,7 +949,7 @@ System (with the task's ground truth source)
 \item The request's ground truth is recorded on the blockchain and cannot be changed, or the request's ground truth is recorded as unavailable.
 \end{itemize}
 
-\textbf{Related Requirements:} \rref{FR_TaskGroundTruth}, \rref{FR_TaskResolutionDelay}, \rref{FR_AwaitingGroundTruth}, \rref{FR_GroundTruthRetrieval}, \rref{FR_GroundTruthVerification}, \rref{FR_OneGroundTruth}, \rref{FR_GroundTruthResultDelivery}, \rref{FR_GroundTruthMissing}, \rref{FR_GroundTruthMissingRewards}, \rref{FR_RequestHistory}, \rref{FR_OnChainRecords}, \ref{SA_NoDuplicateSubmission}, \nfrref{NFR_ProgressStatus}, \nfrref{NFR_FinalState}.
+\textbf{Related Requirements:} \rref{FR_TaskGroundTruth}, \rref{FR_TaskResolutionDelay}, \rref{FR_AwaitingGroundTruth}, \rref{FR_GroundTruthRetrieval}, \rref{FR_GroundTruthSourceCheck}, \rref{FR_GroundTruthVerification}, \rref{FR_GroundTruthRelayAuthority}, \rref{FR_OneGroundTruth}, \rref{FR_GroundTruthResultDelivery}, \rref{FR_GroundTruthMissing}, \rref{FR_GroundTruthMissingRewards}, \rref{FR_RequestHistory}, \rref{FR_OnChainRecords}, \ref{SA_NoDuplicateSubmission}, \nfrref{NFR_ProgressStatus}, \nfrref{NFR_FinalState}, \nfrref{NFR_RelayKeyProtection}.
 
 \refstepcounter{ucnum} \label{UC_UpdateReputation}
 \subsection{\ucref{UC_UpdateReputation}: Update and maintain provider reputation}
@@ -1286,9 +1290,13 @@ The functional requirements are grouped by the area of DAIIM they describe.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_AwaitingGroundTruth}:] After the final aggregated result for an inference request is stored, the on-chain program shall set the request's status to Awaiting Ground Truth. The request shall keep this status until its ground truth is recorded under \rref{FR_GroundTruthVerification} or its ground truth deadline passes under \rref{FR_GroundTruthMissing}.
 
-\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_GroundTruthRetrieval}:] Once an inference request's resolution time has passed, the system shall obtain the request's ground truth from the ground truth source identified in the task definition (\rref{FR_TaskGroundTruth}) and submit it to the on-chain program. If the source has not yet reported the value, the system shall try again until the request's ground truth deadline.
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_GroundTruthRetrieval}:] Once an inference request's resolution time has passed, the ground truth relay shall obtain the request's ground truth from the ground truth source identified in the task definition (\rref{FR_TaskGroundTruth}) and submit it to the on-chain program. If the source has not yet reported the value, or cannot be reached, the relay shall try again until the request's ground truth deadline.
 
-\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_GroundTruthVerification}:] The on-chain program shall record a ground truth value for an inference request only if it can verify that the value was reported by the task's ground truth source, that the request's resolution time has passed, that the request's ground truth deadline has not passed, and that the value conforms to the task's output schema. The program shall reject any other submitted value.
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_GroundTruthSourceCheck}:] The ground truth relay shall submit a ground truth value only after confirming that the value was reported by the task's ground truth source for the request's resolution time. The relay shall discard any value it cannot confirm.
+
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_GroundTruthVerification}:] The on-chain program shall record a ground truth value for an inference request only if the value was submitted by the authorized ground truth relay, the request's resolution time has passed, the request's ground truth deadline has not passed, and the value conforms to the task's output schema. The program shall reject any other submitted value.
+
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_GroundTruthRelayAuthority}:] The on-chain program shall store the identity of the authorized ground truth relay, and shall allow only the DAIIM team to change it.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_OneGroundTruth}:] The on-chain program shall record at most one ground truth value for each inference request, and shall not change a ground truth value once it is recorded.
 
@@ -1586,6 +1594,8 @@ be covered in the Verification and Validation document.}
 
 \item[NFR\refstepcounter{nfrnum}\thenfrnum \label{NFR_CommitSalt}:] The system shall use a salt of at least 256 bits using a cryptographically secure random number generator and persist it with the prediction until reveal completes, verified by inspection and simulation testing.
 
+\item[NFR\refstepcounter{nfrnum}\thenfrnum \label{NFR_RelayKeyProtection}:] The credential that authorizes the ground truth relay to submit ground truth shall be stored and used only by the relay, and shall be protected from unauthorized access, verified through security audits.
+
 \item[NFR\refstepcounter{nfrnum}\thenfrnum \label{NFR_PublicPagesPrivacy}:] Public pages shall display no personal information beyond what providers consented to, in accordance to PIPEDA.
 
 \end{itemize}
@@ -1682,8 +1692,10 @@ use, when the requester receives it. Comparing the result with the ground truth
 later measures its accuracy but does not correct it.
 
 Reputations and rewards are only as accurate as the third-party ground truth
-source. The system verifies that a ground truth value came from the task's
-source, but does not independently verify that the value is correct.
+source and DAIIM's ground truth relay. The relay confirms that a value came
+from the task's source, but neither the relay nor the on-chain program checks
+that the value is correct, and the on-chain program trusts the relay to report
+the source's value faithfully.
 
 Because reputations change only when requests are resolved, they lag behind
 providers' current performance by at least the task's resolution delay. A
@@ -1726,7 +1738,7 @@ Stakeholder Req & Use Case & Functional Req \\
   & \rref{FR_RequestSubmission}, \rref{FR_RequestValidation}, \rref{FR_RequestPayment}, \rref{FR_RequestBroadcast}, \rref{FR_FinalResultDelivery}, \rref{FR_RequestHistory}, \ref{SA_ChargeEqualsAuthorized} \\[0.5em]
 
 \srref{SR_ReliableInference} & \ucref{UC_AggregateResult}, \ucref{UC_RecordGroundTruth}, \ucref{UC_UpdateReputation}, \ucref{UC_CancelRequest}, \ucref{UC_SubmitPrediction}
-  & \rref{FR_TaskMinimumProviders}, \rref{FR_MinimumProvidersFloor}, \rref{FR_ResolutionDelayFloor}, \rref{FR_MinimumAcceptance}, \rref{FR_PredictionSubmission}, \rref{FR_OnePredictionPerProvider}, \rref{FR_PredictionValidation}, \rref{FR_PredictionPhaseEnd}, \rref{FR_MinimumPredictions}, \rref{FR_PredictionAggregation}, \rref{FR_GroundTruthVerification}, \rref{FR_OneGroundTruth}, \rref{FR_UpdateProviderReputations}, \rref{FR_ReputationRange} \\[0.5em]
+  & \rref{FR_TaskMinimumProviders}, \rref{FR_MinimumProvidersFloor}, \rref{FR_ResolutionDelayFloor}, \rref{FR_MinimumAcceptance}, \rref{FR_PredictionSubmission}, \rref{FR_OnePredictionPerProvider}, \rref{FR_PredictionValidation}, \rref{FR_PredictionPhaseEnd}, \rref{FR_MinimumPredictions}, \rref{FR_PredictionAggregation}, \rref{FR_GroundTruthSourceCheck}, \rref{FR_GroundTruthVerification}, \rref{FR_GroundTruthRelayAuthority}, \rref{FR_OneGroundTruth}, \rref{FR_UpdateProviderReputations}, \rref{FR_ReputationRange} \\[0.5em]
 
 \srref{SR_ResilientService} & \ucref{UC_AcceptRequest}, \ucref{UC_SubmitPrediction}, \ucref{UC_CancelRequest}, \ucref{UC_RecordGroundTruth}
   & \rref{FR_AcceptancePeriodStart}, \rref{FR_AcceptancePeriodEnd}, \rref{FR_MaximumAcceptance}, \rref{FR_MinimumAcceptance}, \rref{FR_ProtocolCommitPeriod}, \rref{FR_ProtocolRevealPeriod}, \rref{FR_PredictionPhaseEnd}, \rref{FR_MinimumPredictions}, \rref{FR_GroundTruthRetrieval}, \rref{FR_GroundTruthMissing}, \ref{SA_ExpiryCheck}, \ref{SA_FailureRetry} \\[0.5em]
@@ -1735,7 +1747,7 @@ Stakeholder Req & Use Case & Functional Req \\
   & \rref{FR_FinalResultDelivery}, \rref{FR_ResultSpread}, \rref{FR_GroundTruthResultDelivery}, \rref{FR_TaskAccuracy} \\[0.5em]
 
 \srref{SR_NoCentralAuthority} & \ucref{UC_AcceptRequest}, \ucref{UC_SubmitPrediction}, \ucref{UC_AggregateResult}, \ucref{UC_RecordGroundTruth}
-  & \rref{FR_RequestBroadcast}, \rref{FR_PredictionSubmission}, \rref{FR_PredictionValidation}, \rref{FR_PredictionPhaseEnd}, \rref{FR_PredictionAggregation}, \rref{FR_GroundTruthVerification}, \rref{FR_OneGroundTruth}, \rref{FR_OnChainRecords} \\[0.5em]
+  & \rref{FR_RequestBroadcast}, \rref{FR_PredictionSubmission}, \rref{FR_PredictionValidation}, \rref{FR_PredictionPhaseEnd}, \rref{FR_PredictionAggregation}, \rref{FR_OneGroundTruth}, \rref{FR_OnChainRecords} \\[0.5em]
 
 \srref{SR_Transparency} & \ucref{UC_AddFunds}, \ucref{UC_SubmitRequest}, \ucref{UC_ViewHistory}, \ucref{UC_ProviderRegistration}
   & \rref{FR_TransactionAuthorization}, \rref{FR_TransactionPreview}, \rref{FR_TransactionStatus}, \rref{FR_TransactionVerification}, \rref{FR_OnChainRecords}, \ref{SA_NoDuplicateSubmission}, \ref{SA_BalanceCheck}, \ref{SA_OnChainFundsCheck}, \ref{SA_SignedTransactionsOnly}, \ref{SA_TransactionSimulation}, \ref{SA_ChargeEqualsAuthorized} \\[0.5em]
@@ -1750,7 +1762,7 @@ Stakeholder Req & Use Case & Functional Req \\
   & \rref{FR_DistributeRewards}, \rref{FR_GroundTruthMissingRewards}, \rref{FR_RewardTransferFailure}--\rref{FR_PendingTransferRetry}, \rref{FR_ProviderDashboard} \\[0.5em]
 
 \srref{SR_RewardAccuracy} & \ucref{UC_RecordGroundTruth}, \ucref{UC_UpdateReputation}, \ucref{UC_DistributeRewards}, \ucref{UC_UnregisterProvider}
-  & \rref{FR_TaskGroundTruth}, \rref{FR_ProviderWillingUnregistration}, \rref{FR_GroundTruthVerification}, \rref{FR_OneGroundTruth}, \rref{FR_GroundTruthMissing}, \rref{FR_UpdateProviderReputations}--\rref{FR_DistributeRewards}, \rref{FR_InferenceProviderSlashing}--\rref{FR_ProviderForcedUnregistration}, \ref{SA_RewardValidation}, \ref{SA_ProviderStatusCheck} \\[0.5em]
+  & \rref{FR_TaskGroundTruth}, \rref{FR_ProviderWillingUnregistration}, \rref{FR_GroundTruthSourceCheck}, \rref{FR_GroundTruthVerification}, \rref{FR_GroundTruthRelayAuthority}, \rref{FR_OneGroundTruth}, \rref{FR_GroundTruthMissing}, \rref{FR_UpdateProviderReputations}--\rref{FR_DistributeRewards}, \rref{FR_InferenceProviderSlashing}--\rref{FR_ProviderForcedUnregistration}, \ref{SA_RewardValidation}, \ref{SA_ProviderStatusCheck} \\[0.5em]
 
 \srref{SR_AutomaticPayment} & \ucref{UC_DistributeRewards}
   & \rref{FR_InferenceTaskRegistrationStaking}, \rref{FR_DistributeRewards}, \rref{FR_GroundTruthMissingRewards}, \rref{FR_RewardTransferFailure}--\rref{FR_RequestCompletion}, \rref{FR_OnChainRecords}, \ref{SA_RewardValidation} \\[0.5em]
@@ -1795,6 +1807,7 @@ Functional Req & Nonfunctional Req \\
 \rref{FR_PredictionAggregation} & \nfrref{NFR_ReputationWeightedAggregate}, \nfrref{NFR_AggregationArithmeticErrors} \\
 \rref{FR_RequestHistory} & \nfrref{NFR_ProgressStatus}, \nfrref{NFR_TwoClickAccess} \\
 \rref{FR_AwaitingGroundTruth}--\rref{FR_OneGroundTruth} & \nfrref{NFR_FinalState}, \nfrref{NFR_GroundTruthReputationUpdate} \\
+\rref{FR_GroundTruthSourceCheck}, \rref{FR_GroundTruthRelayAuthority} & \nfrref{NFR_RelayKeyProtection}, \ref{SA_TLS} \\
 \rref{FR_GroundTruthResultDelivery} & \nfrref{NFR_ProgressStatus}, \nfrref{NFR_TwoClickAccess} \\
 \rref{FR_GroundTruthMissing}--\rref{FR_GroundTruthMissingRewards} & \nfrref{NFR_FinalState}, \nfrref{NFR_AggregationArithmeticErrors} \\
 \rref{FR_TaskAccuracy} & \nfrref{NFR_TwoClickAccess}, \nfrref{NFR_PublicPagesPrivacy} \\
@@ -1845,11 +1858,13 @@ public blockchain.
 \rref{FR_UpdateProviderReputations},
 \rref{FR_DistributeRewards}, and \rref{FR_OnChainRecords}). The backend is used for encrypted input delivery, transaction handling, validating transactions, user
 notifications, relaying ground truth from third-party sources, and several other important functionalities, but it is not trusted to decide any state changes to the
-marketplace.
+marketplace. The one exception is ground truth: the on-chain program trusts the
+backend's ground truth relay to report each source's value faithfully (see
+\hyperref[sec_RationaleGroundTruthSource]{Third-Party Ground Truth Source}).
 
 This boundary is necessary for decentralization, verifiability and the trustlessness of the system.
 If a backend controlled state changes, it could refuse to aggregate a request, omit a provider's
-prediction, alter a ground truth value, delay a reputation update, or withhold a reward. Unlike a conventional piece of software, which
+prediction, delay a reputation update, or withhold a reward. Unlike a conventional piece of software, which
 runs on servers controlled by one organization, an on-chain program runs on a public blockchain 
 network. No single entity can stop it, change its rules, or decide who may use it. Therefore, within DAIIM, any user can 
 start an inference request, and the program itself checks that the required conditions are
@@ -1984,7 +1999,7 @@ costs:
   accurate keeps its earlier reputation, and its influence over results, until
   its recent requests are resolved.
 \item \textbf{Trust.} Reputations and rewards are only as accurate as the
-  ground truth source (see \hyperref[sec_RationaleGroundTruthSource]{Third-Party
+  ground truth source and the ground truth relay that reports it (see \hyperref[sec_RationaleGroundTruthSource]{Third-Party
   Ground Truth Source}).
 \end{itemize}
 
@@ -2036,26 +2051,44 @@ every request's final deadline fixed and known when the request is submitted
 DAIIM does not observe outcomes itself. It relies on a third party, such as a
 weather service or a market data provider, to report the ground truth. This
 document does not name a specific source. The right source depends on each
-task's domain, and on which sources can provide data that the on-chain program
-can verify; both will be decided during design and implementation. Each task
+task's domain, and on which sources offer an interface that the ground truth
+relay can authenticate; both will be decided during design and implementation. Each task
 definition identifies its source (\rref{FR_TaskGroundTruth}), so requesters and
 providers know in advance what predictions will be compared against. Providers
 can see a task's source before registering (\rref{FR_TaskBrowsing}) and can
 choose not to participate in tasks whose source they do not trust.
 
-The off-chain backend may fetch the ground truth and submit it, but the
-on-chain program records a value only if it can verify that the value came from
-the task's source (\rref{FR_GroundTruthVerification}). This keeps the backend
-untrusted, as described in On-Chain Execution: it can delay the ground truth
-until the ground truth deadline, but it cannot change it. A ground truth value
-cannot be changed once recorded (\rref{FR_OneGroundTruth}), so the reputation
-updates and rewards based on it cannot later be reversed.
+The DAIIM team operates a ground truth relay in the off-chain backend. The
+relay obtains each value from the task's source, confirms that it came from
+that source (\rref{FR_GroundTruthSourceCheck}), and submits it to the on-chain
+program. The on-chain program records a value only if the authorized relay
+submitted it (\rref{FR_GroundTruthVerification},
+\rref{FR_GroundTruthRelayAuthority}), so providers and other users cannot
+submit false values. Checking the source off-chain lets DAIIM use any source
+with an authenticated interface, such as a public web API, instead of only
+sources that sign their data or publish it on the blockchain. Few sources do
+either, and supporting each one on-chain would need source-specific code in
+the on-chain program.
 
-DAIIM must trust the ground truth source. An incorrect or manipulated value
-will produce incorrect reputation updates and rewards for every request that
-uses it. Taking ground truth from several independent sources, or allowing
-disputes before reputations are updated, would reduce this risk; this is
-recorded as a possible future change in \lcref{LC_groundTruthSource}.
+This is a deliberate exception to the boundary described in On-Chain
+Execution: the backend is trusted to report ground truth faithfully. A faulty
+or compromised relay could submit a wrong value, which would produce incorrect
+reputation updates and rewards for every request that uses it. Four
+requirements limit this risk. A recorded ground truth value is public and
+cannot be changed (\rref{FR_OnChainRecords}, \rref{FR_OneGroundTruth}), so an
+incorrect value can be detected by comparing it with the source. The relay
+cannot submit a value before the request's resolution time or after its ground
+truth deadline (\rref{FR_GroundTruthVerification}). Only the DAIIM team can
+change which relay is authorized (\rref{FR_GroundTruthRelayAuthority}), and the
+relay's credential is protected (\nfrref{NFR_RelayKeyProtection}).
+
+DAIIM must also trust the ground truth source itself: if the source publishes
+an incorrect value, the relay will report it faithfully. Verifying values from
+the source directly in the on-chain program would remove the need to trust the
+relay, and taking ground truth from several independent sources, or allowing
+disputes before reputations are updated, would reduce the risk of an incorrect
+source. These are recorded as possible future changes in
+\lcref{LC_groundTruthSource}.
 
 \subsection{Protocol-Wide Commit and Reveal Periods}
 
@@ -2122,7 +2155,7 @@ change in \lcref{LC_randomInvitations}.
 \item[LC\refstepcounter{lcnum}\thelcnum\label{LC_inferenceModels}:] The set of supported AI inference models may expand beyond the regression model used in the initial proof of concept. The inference processing and aggregation components may need to be adapted to support additional model types.
 \item[LC\refstepcounter{lcnum}\thelcnum\label{LC_providerParticipation}:] The number and behaviour of participating inference providers may change over time as providers join or leave the marketplace. The system's aggregation, reputation, and reward mechanisms may need to accommodate different levels of provider participation.
 \item[LC\refstepcounter{lcnum}\thelcnum\label{LC_aggregation}:] The prediction aggregation, reputation, and reward mechanisms may be refined as the proof of concept is evaluated. These changes may be required to improve prediction reliability and address issues such as inaccurate predictions, malicious providers, or collusion.
-\item[LC\refstepcounter{lcnum}\thelcnum\label{LC_groundTruthSource}:] The way ground truth is obtained and verified may change once specific ground truth sources are chosen. For example, ground truth may be taken from several independent sources and combined, or a dispute period may be added before reputations are updated (see \hyperref[sec_RationaleGroundTruthSource]{Third-Party Ground Truth Source}). This would change \rref{FR_TaskGroundTruth}, \rref{FR_GroundTruthRetrieval}, and \rref{FR_GroundTruthVerification}.
+\item[LC\refstepcounter{lcnum}\thelcnum\label{LC_groundTruthSource}:] The way ground truth is obtained and verified may change once specific ground truth sources are chosen. For example, the on-chain program may verify values from a source directly, such as by checking the source's signature or reading its on-chain data feed, so that the ground truth relay no longer needs to be trusted. Ground truth may also be taken from several independent sources and combined, or a dispute period may be added before reputations are updated (see \hyperref[sec_RationaleGroundTruthSource]{Third-Party Ground Truth Source}). This would change \rref{FR_TaskGroundTruth}, \rref{FR_GroundTruthRetrieval}, \rref{FR_GroundTruthSourceCheck}, \rref{FR_GroundTruthVerification}, and \rref{FR_GroundTruthRelayAuthority}.
 \item[LC\refstepcounter{lcnum}\thelcnum\label{LC_randomInvitations}:] Inference requests may in the future be sent to a randomly selected subset of registered providers instead of to every registered provider, to make premeditated collusion harder (see \hyperref[sec_RationaleBroadcast]{Request Broadcast and Collusion}). This would replace the broadcast and eligibility rules in \rref{FR_RequestBroadcast} and \rref{FR_AcceptancePeriodStart}.
 \item[LC\refstepcounter{lcnum}\thelcnum\label{LC_userRequirements}:] User requirements for the marketplace interface and the presentation of inference results may evolve as the system is tested. The interface may need to be updated to improve usability and make prediction quality information easier to understand.
 \end{itemize}
@@ -2272,11 +2305,11 @@ Complete the off-chain simulation of regression rounds with honest, learning, ma
 \hline
 Design Review and Tuning & Review the simulation results with the supervisor. Revise the aggregation, reputation, and incentive design, or the scope, as set out in the Development Plan's failure response, and set the protocol constants. & Design Document Revision~0 & Dec.~2 \\
 \hline
-Core On-Chain Program & Implement the on-chain logic in Rust with the Anchor framework and use a local validator for testing. The program covers implemented on-chain include task creation, provider registration and staking, requests with escrowed payment, commit-reveal, aggregation, verified ground truth recording, ground-truth-based reputation updates, and reward payout. & Module Implementation & Jan.~18 \\
+Core On-Chain Program & Implement the on-chain logic in Rust with the Anchor framework and use a local validator for testing. The program covers implemented on-chain include task creation, provider registration and staking, requests with escrowed payment, commit-reveal, aggregation, recording ground truth submitted by the authorized relay, ground-truth-based reputation updates, and reward payout. & Module Implementation & Jan.~18 \\
 \hline
 Request Lifecycle and Penalties & Add the acceptance, commit, and reveal periods, resolution times and the ground truth deadline, request cancellation with refunds, stake reservation, slashing, automatic unregistration, and on-chain checks on funds and reward totals. & Revision~0 Demonstration & Feb.~1 \\
 \hline
-Off-Chain Backend & Build the Node.js backend and off-chain database. Implements request broadcasting, encrypted input storage with access restriction and deletion, transaction status tracking, and retrieval of ground truth from a third-party source chosen for the demonstration task once each request's resolution time passes. Add the fault-injection test build used in system testing. & Revision~0 Demonstration & Feb.~1 \\
+Off-Chain Backend & Build the Node.js backend and off-chain database. Implements request broadcasting, encrypted input storage with access restriction and deletion, transaction status tracking, and the ground truth relay, which obtains ground truth from a third-party source chosen for the demonstration task once each request's resolution time passes, confirms that it came from that source, and submits it with the relay's authorized credential. Add the fault-injection test build used in system testing. & Revision~0 Demonstration & Feb.~1 \\
 \hline
 Web Application and Wallet Integration & Build the React frontend from the walkthrough findings: sign-in with a Web3 wallet or an embedded wallet, task/provider browsing, task definition, request submission, and transaction status. Deploy the programs to Devnet. & Revision~0 Demonstration & Feb.~1 \\
 \hline
