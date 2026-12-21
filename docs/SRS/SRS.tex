@@ -929,7 +929,7 @@ System (the ground truth relay, with the task's ground truth source)
 \item The ground truth source reports the observed value.
 \item The ground truth relay confirms that the value was reported by the task's ground truth source for the request's resolution time.
 \item The ground truth relay submits the value to the on-chain program, authorized as the ground truth relay.
-\item The on-chain program verifies that the value was submitted by the authorized ground truth relay, that the request's ground truth deadline has not passed, that no ground truth has already been recorded for the request, and that the value conforms to the task's output schema.
+\item The on-chain program verifies that the value was submitted by the authorized ground truth relay, that the request's resolution time has passed and its ground truth deadline has not, that no ground truth has already been recorded for the request, and that the value conforms to the task's output schema.
 \item The on-chain program records the ground truth and the time it was recorded.
 \item System displays the ground truth to the requester, along with the absolute difference between the ground truth and the final inference result.
 \item The on-chain program updates provider reputations for the request (\ucref{UC_UpdateReputation}).
