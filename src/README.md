@@ -1,21 +1,45 @@
 # DAIIM source code
 
-## Rust Crates
+DAIIM is a decentralized AI inference marketplace. This workspace contains the Rust
+protocol implementation, a Solana Anchor program, a simulator for evaluating
+marketplace behavior, and a React requester prototype.
 
-| Crate | Overview |
+## Getting started
+
+### Prerequisites
+
+- Rust and Cargo 1.89.0 (pinned in `rust-toolchain.toml`)
+- Solana CLI 4.1.2
+- Anchor CLI 1.2.2, managed through Anchor Version Manager (AVM)
+- Surfpool for local Solana development
+- Node.js and npm for the frontend
+
+Follow the [official Solana installation guide](https://solana.com/developers/docs/intro/installation/dependencies)
+for platform-specific prerequisites and toolchain installation.
+The Rust simulator requires only Rust and Cargo.
+
+### Project structure
+
+| Path | Overview |
 | --- | --- |
-| [`protocol`](crates/protocol) | Library of marketplace rules for tasks, providers, inference requests, prediction aggregation, reputation, and payments. |
-| [`sim`](crates/sim) | Binary that simulates provider behavior and request scenarios to evaluate the protocol. |
+| [`programs/daiim`](programs/daiim) | Solana Anchor program. |
+| [`crates/protocol`](crates/protocol) | Marketplace rules for tasks, providers, inference requests, prediction aggregation, reputation, and payments. |
+| [`crates/sim`](crates/sim) | Simulates provider behavior and request scenarios to evaluate the protocol. |
+| [`frontend`](frontend) | React requester prototype. See the [frontend README](frontend/README.md) for setup and usage. |
+| [`scenarios`](scenarios) | TOML simulation configurations. |
+| [`experiments`](experiments) | Protocol evaluation studies. |
 
-### Installing Rust on macOS and Linux
+### Build and test the Anchor program
 
-Install Rust and Cargo with [rustup](https://rust-lang.org/tools/install/):
+From the repository root, run:
 
 ```sh
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+cd src
+anchor build
+anchor test
 ```
 
-Follow the installer prompts, then open a new terminal and check the installation with `cargo --version`.
+Anchor builds the program with Solana's SBF toolchain and runs the workspace tests locally.
 
 ### Build and run the simulation
 
@@ -23,13 +47,13 @@ Run these commands from the repository root:
 
 ```sh
 cd src
-cargo build --workspace       # Build both crates
+cargo build -p protocol -p sim # Build both Rust crates
 cargo build -p protocol       # Build only the library
 cargo build -p sim            # Build only the simulator
 cargo run -p sim              # Run the default scenario
 cargo run -p sim -- scenarios/a_7_all_correct.toml  # Run a scenario file
 cargo run -p sim -- scenarios/b_7_4_biased.toml --seed 101
-cargo test --workspace        # Run the workspace tests
+cargo test -p protocol -p sim # Run the Rust crate tests
 ```
 
 The default scenario is [`scenarios/a_7_all_correct.toml`](scenarios/a_7_all_correct.toml).
