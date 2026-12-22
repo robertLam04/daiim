@@ -91,6 +91,10 @@
 
 \usepackage{fullpage}
 
+% Lets lines with long unbreakable constant names (e.g. GROUND_TRUTH_WAIT_PERIOD)
+% stretch instead of running into the margin.
+\setlength{\emergencystretch}{3em}
+
 \begin{document}
 
 \title{Software Requirements Specification for \progname{}:\newline A Decentralized Marketplace for AI Inference}
@@ -122,6 +126,7 @@ October 18 & 1.0 & Keira: Revised sections 5, 8, 10 based on comments from team 
 October 19 & 1.0 & Robert: Fix typos, add acronyms, add subtitle, remove instructions\\
 October 19 & 1.0 & Keira: Added requirement traceability to use cases. \\
 November 5 & 1.1 & Robert: Added commit-reveal scheme - aligned related requirements\\
+December 20 & 1.2 & Aidan: Changed reputation updates to compare predictions with third-party ground truth instead of the aggregated result. Limited scope to tasks whose ground truth becomes available later, and added ground truth recording and request resolution to the request lifecycle. Ground truth is checked against its source by DAIIM's off-chain ground truth relay, and the on-chain program accepts it only from that relay\\
 \bottomrule
 \end{tabularx}
 
@@ -197,22 +202,24 @@ The current AI market is controlled by only a few mega-corporations, including N
 
 DAIIM (Decentralized Artificial Intelligence Inference Marketplace) exists to reduce reliance on the small number of large organizations that currently provide most AI inference. It serves two groups of people.
 
-For people who need machine learning predictions, DAIIM provides a way to obtain inferences for a task they define without trusting a single centralized provider. Each inference request is answered by multiple independent providers, and their predictions are combined into one consensus result. Because no single provider controls the outcome, the result is more reliable, harder to censor or manipulate, and not dependent on any one point of failure.
+For people who need machine learning predictions, DAIIM provides a way to obtain inferences for a task they define without trusting a single centralized provider. Each inference request is answered by multiple independent providers, and their predictions are combined into one consensus result, weighted by each provider's reputation. Once the true outcome becomes known, each provider's reputation is adjusted according to how close their prediction was to it, so providers with a record of accurate predictions have more influence on future results. Because no single provider controls the outcome, the result is more reliable, harder to censor or manipulate, and not dependent on any one point of failure.
 
-For people who build machine learning models, DAIIM provides an open marketplace where they can sell predictions from their models and earn money for accurate results. This gives independent providers a way to compete with large organizations and a reason to keep improving their models.
+For people who build machine learning models, DAIIM provides an open marketplace where they can sell predictions from their models and earn money for predictions that prove accurate once the true outcome is known. This gives independent providers a way to compete with large organizations and a reason to keep improving their models.
 
 \subsection{Scope}
 
 DAIIM allows task requesters to obtain reliable inferences by combining predictions from multiple independent inference providers.
 
-The inputs to the system consist of task definitions, inference requests, and network participation.
+The inputs to the system consist of task definitions, inference requests, network participation, and ground truth.
 Task definitions are specifications of a problem to be solved via machine learning, including the expected input and output types.
 Inference requests ask the network to perform inference for a given task and include
 input data or some specification of where to find the input data.
 Network participation includes machine learning
 predictions for individual inference requests that are supplied to the network by an individual.
+Ground truth is the observed value that an inference request asked providers to predict. It becomes available only after the predictions are made, and is reported to DAIIM by a third-party ground truth source.
 The system outputs aggregated inference results and maintains information about the network.
 The aggregated inference results include the final prediction for a given inference request, as well as information about the quality of the prediction.
+Once the ground truth for a request is available, the system compares each provider's prediction with it to update the provider's reputation and distribute rewards.
 
 The expected benefits are reduced reliance on centralized AI providers, improved reliability of inferences through redundant predictions from
 independent providers, and incentives for providers to improve the quality, performance, availability, and cost-effectiveness of their models.
@@ -220,6 +227,8 @@ independent providers, and incentives for providers to improve the quality, perf
 The following are outside the scope of DAIIM:
 \begin{itemize}
     \item Inference tasks whose output is not a single numeric value, such as predicting a category label. Support for additional model types is a stretch goal.
+    \item Inference tasks whose ground truth does not become available from a third-party source at a known time after the prediction is made. DAIIM supports forecasting tasks, such as predicting the weather or a stock price one week ahead, where the true value can be observed later. Tasks whose true value is never observed, or is known only to the task requester, are out of scope.
+    \item Measuring or producing ground truth. DAIIM obtains ground truth from a third-party source and does not observe outcomes itself.
     \item Inference on private or sensitive data within Trusted Execution Environments (TEEs). This is a stretch goal.
     \item DAIIM doesn't train models. It just uses model providers' existing models to make predictions for inference requests.
     \item Using a custom blockchain. DAIIM will use Solana, an existing public blockchain.
@@ -235,8 +244,8 @@ Primary stakeholders interact with DAIIM directly.
     \item \textbf{Task requesters} \newline
     Task requesters are people who are requesting inferences to be made for a given task, using their own input data.
     These people value consensus and reliability: they want a prediction that combines the results of multiple independent models, rather than relying on a single model that may be wrong, biased, or unavailable.
-    For example, emergency management agencies would make requests to predict river levels or wildfire risk, where a single incorrect forecast can leave a community unprepared.
-    Similarly, decentralized finance platforms could make requests to predict stock prices, where relying on a single source of predictions creates a risk of error or manipulation.
+    For example, emergency management agencies would make requests to forecast river levels or rainfall in the coming days, where a single incorrect forecast can leave a community unprepared.
+    Similarly, decentralized finance platforms could make requests to predict stock prices a week ahead, where relying on a single source of predictions creates a risk of error or manipulation.
     Because input data is shared with inference providers, task requesters are expected to submit data that is not sensitive.
 
     \item \textbf{Inference providers} \newline
@@ -250,8 +259,8 @@ Secondary stakeholders do not use DAIIM directly, but are affected by the infere
 
 \begin{itemize}
     \item \textbf{Beneficiaries of machine learning inference} \newline
-    Beneficiaries are people and organizations, such as laboratories, that rely on the results of machine learning inference without requesting inferences themselves.
-    For example, a laboratory may make decisions based on biomarker predictions that a healthcare researcher obtained through DAIIM.
+    Beneficiaries are people and organizations, such as residents and local businesses, that rely on the results of machine learning inference without requesting inferences themselves.
+    For example, a farming cooperative may plan its harvest based on rainfall forecasts that a regional agency obtained through DAIIM.
     These people benefit from inferences that are reliable and not controlled by a single provider.
 
     \item \textbf{Regulatory bodies} \newline
@@ -270,7 +279,7 @@ ML & Machine Learning.\\
 MAE & Mean Absolute Error, the arithmetic mean of the absolute differences between predicted and ground-truth values.\\
 JSON & JavaScript Object Notation, a text-based data format used to represent structured data.\\
 DAIIM & Decentralized Artificial Intelligence Inference Marketplace, the system specified in this document.\\
-Task & A problem to be solved via machine learning, such as predicting a biomarker level or a stock price.\\
+Task & A problem to be solved via machine learning, such as forecasting a river level or a stock price one week ahead.\\
 Task definition & A specification of a task, including the expected input and output types.\\
 Inference & A prediction produced by a machine learning model for a given input.\\
 Inference request & A request for the network to perform inference for a given task, including input data or a specification of where to find the input data.\\
@@ -278,7 +287,14 @@ Task requester & A person who requests inferences to be made for a given task.\\
 Inference provider & A person with computing resources and models who supplies predictions for inference requests to the network.\\
 Network participation & Machine learning predictions for individual inference requests supplied to the network by an inference provider.\\
 Aggregated inference result & The final prediction for a given inference request produced by combining the predictions of multiple inference providers, together with information about the quality of the prediction.\\
-Ground truth & The true, observed value that a prediction is attempting to estimate.\\
+Ground truth & The true value that a prediction is attempting to estimate, observed after the prediction is made and reported to DAIIM by a ground truth source.\\
+Ground truth source & A third party outside DAIIM, such as a weather service or market data provider, that reports ground truth values to DAIIM. Each task identifies its ground truth source; this document does not name specific sources.\\
+Resolution delay & The length of time, set in a task definition, from the creation of each of the task's inference requests to the request's resolution time.\\
+Resolution time & The time at which the ground truth for an inference request is expected to become available.\\
+Ground truth relay & The part of DAIIM's off-chain backend, operated by the DAIIM team, that obtains ground truth from each task's source, confirms that the value came from that source, and submits it to the on-chain program. It is the only party authorized to submit ground truth.\\
+Ground truth deadline & The latest time at which DAIIM records the ground truth for an inference request: its resolution time plus GROUND\_TRUTH\_WAIT\_PERIOD.\\
+Resolution & The step in which DAIIM updates provider reputations and distributes rewards for an inference request, after the request's ground truth is recorded or its ground truth deadline passes.\\
+Reputation & A score from 0 to 100 that DAIIM keeps for each provider on each task. It reflects how close the provider's past predictions were to the ground truth, and sets the weight of the provider's predictions in the aggregated result.\\
 Linear regression & A machine learning model that predicts a numeric output as a linear combination of its input features.\\
 Decentralized & Operating without a single central organization that coordinates or controls the system.\\
 Blockchain & A distributed, append-only ledger of transactions that is maintained by a network of nodes rather than a central authority.\\
@@ -320,7 +336,7 @@ constraints.
 
 AI inference services often rely on centralized providers, which can create single points of failure and leave users dependent on a single service for their results. Users may also have limited visibility into how results are obtained, how reliable they are, and whether the service provider is operating as expected.
 These limitations raise concerns about service availability, trust, and the ability to assess the quality of inference results. Relying on a single provider also limits opportunities for independent providers to contribute their inference capabilities to a shared marketplace.
-DAIIM addresses the need for an approach to AI inference that supports greater reliability, accountability, and participation. The underlying problem is how to provide users with confidence in inference results while allowing multiple providers to participate and be evaluated fairly, without requiring users to rely entirely on one centralized service.
+DAIIM addresses the need for an approach to AI inference that supports greater reliability, accountability, and participation. The underlying problem is how to provide users with confidence in inference results while allowing multiple providers to participate and be evaluated fairly against the outcomes they predict, without requiring users to rely entirely on one centralized service.
 
 
 \subsection{Product Vision}
@@ -329,7 +345,7 @@ DAIIM addresses the need for an approach to AI inference that supports greater r
 DAIIM aims to make AI inference more reliable, transparent, and accessible by connecting users who need predictions with independent providers who can supply them. By combining predictions from multiple providers and making relevant performance and transaction information available, the marketplace seeks to build trust in inference results while creating opportunities for providers to offer their services.
 The system's goals are to:
 \begin{itemize}
-\item Improve the reliability of inference results by combining predictions from multiple independent providers, assessing the quality of their contributions, and reducing dependence on any single provider.
+\item Improve the reliability of inference results by combining predictions from multiple independent providers, assessing the quality of their contributions against the true outcomes once these are known, and reducing dependence on any single provider.
 \item Create a fair and accountable marketplace in which providers can build reputations and receive compensation based on their performance.
 \item Make marketplace activities transparent by allowing users to inspect aggregated results, relevant provider performance information, and records of transactions and payments.
 \item Make AI inference accessible to users without requiring prior knowledge of AI or Web3 technologies, while giving inference providers a way to offer their services and earn compensation for their contributions.
@@ -354,17 +370,17 @@ The system's goals are to:
 
 \item \textbf{Task Requester Responsibilities:}
 \begin{itemize}
-    \item Define the inference task by specifying the problem to be solved, the expected input and output formats, and other required task settings.
+    \item Define the inference task by specifying the problem to be solved, the expected input and output formats, the ground truth source and resolution delay, and other required task settings.
     \item Submit requests for predictions using an existing task definition and input data that conforms to the task's requirements.
     \item Specify the amount of tokens offered for an inference request and authorize the associated payment transaction.
-    \item Receive the final aggregated prediction, information about the range of provider predictions, the number of providers that submitted predictions, and the request status.
+    \item Receive the final aggregated prediction, information about the range of provider predictions, the number of providers that submitted predictions, the request status, and, once it is available, the request's ground truth.
     \item View the status and results of previously submitted inference requests.
 \end{itemize}
 
 \item \textbf{Inference Provider Responsibilities:}
 \begin{itemize}
     \item Register to provide predictions for an inference task by staking the required amount of tokens.
-    \item Receive information about available requests for tasks they are registered for, including the task requirements, input data, proposed payment, and relevant timing information.
+    \item Receive information about available requests for tasks they are registered for, including the task requirements, input data, proposed payment, and relevant timing information such as the request's resolution time.
     \item Accept or decline participation in available inference requests.
     \item Submit a prediction that conforms to the task's required output format for each request they accept.
     \item Access information about their reputation, staked tokens, and rewards earned for each registered task.
@@ -376,8 +392,20 @@ The system's goals are to:
     payments, provider staking and slashing, and provider rewards. 
     \item Execute the deterministic request state machine, including request
     creation, provider registration and per-task reputation, final
-    aggregation, reputation updates, and reward calculation and distribution.
+    aggregation, recording of ground truth submitted by the authorized ground
+    truth relay, reputation updates, and reward calculation and distribution.
     \item Make transaction status and transaction records available for verification.
+\end{itemize}
+
+\item \textbf{Ground Truth Source Responsibilities:} The ground truth source is a
+third party outside DAIIM, and these are the responsibilities DAIIM expects it to
+meet.
+\begin{itemize}
+    \item Publish the observed value for each inference request of the tasks that
+    use it, after the request's resolution time.
+    \item Provide each value through an interface that allows DAIIM's ground
+    truth relay to confirm that the value came from the source, such as an
+    authenticated interface.
 \end{itemize}
 
 
@@ -385,16 +413,16 @@ The system's goals are to:
 
 
 \subsubsection{Operating Context and Safety Significance}
-DAIIM is intended to be used as a web-based marketplace for requesting and evaluating AI inference results from multiple independent providers. Users submit inference requests through the system and receive aggregated predictions along with information about the contributing providers and the results they submitted. Blockchain technology is a required component of DAIIM, supporting transparent and verifiable records of marketplace activities, including provider stakes, payments, aggregated results, and reward distributions.
-DAIIM may be used in applications where reliable predictions are important, such as wildfire detection, where inaccurate or unavailable results could delay the identification of potential hazards. By combining predictions from multiple providers, the system aims to reduce dependence on any single provider and improve the reliability and availability of inference results. However, using multiple providers does not guarantee a correct result, as providers may submit inaccurate predictions or share similar sources of error.
-Although DAIIM does not directly control physical systems or make decisions on behalf of its users, its results may inform safety-critical applications where incorrect predictions could have serious consequences. Users are therefore responsible for validating aggregated results and determining whether they are sufficiently reliable for their intended use. The system must also account for risks such as provider collusion, unavailable providers, failed transactions, and incorrect aggregation or reputation calculations, as these may affect the trustworthiness of its results and marketplace operations.
+DAIIM is intended to be used as a web-based marketplace for requesting and evaluating AI inference results from multiple independent providers. Users submit inference requests through the system and receive aggregated predictions along with information about the contributing providers and the results they submitted. Blockchain technology is a required component of DAIIM, supporting transparent and verifiable records of marketplace activities, including provider stakes, payments, aggregated results, ground truth values, and reward distributions.
+DAIIM may be used in applications where reliable predictions are important, such as flood forecasting, where inaccurate or unavailable forecasts could delay warnings to people at risk. By combining predictions from multiple providers, the system aims to reduce dependence on any single provider and improve the reliability and availability of inference results. However, using multiple providers does not guarantee a correct result, as providers may submit inaccurate predictions or share similar sources of error.
+Although DAIIM does not directly control physical systems or make decisions on behalf of its users, its results may inform safety-critical applications where incorrect predictions could have serious consequences. Users are therefore responsible for validating aggregated results and determining whether they are sufficiently reliable for their intended use. The system must also account for risks such as provider collusion, unavailable providers, failed transactions, late, missing, or incorrect ground truth from the third-party source or the ground truth relay, and incorrect aggregation or reputation calculations, as these may affect the trustworthiness of its results and marketplace operations.
 
 
 
 \subsection{User Characteristics} \label{SecUserCharacteristics}
 DAIIM is intended to support users with varying levels of technical expertise.
 \begin{itemize}
-\item \textbf{Task Requesters:} Task requesters should have a basic understanding of the inference task they wish to perform and be able to provide the required input data. They should be able to use a modern web browser and interpret the inference results presented by the system. They are not expected to understand the internal aggregation, reputation, or reward algorithms.
+\item \textbf{Task Requesters:} Task requesters should have a basic understanding of the inference task they wish to perform and be able to provide the required input data. They should be able to use a modern web browser and interpret the inference results presented by the system. They are not expected to understand the internal aggregation, reputation, or reward algorithms. Requesters who define tasks should be able to identify a third-party source that will report the outcome the task predicts.
 \item \textbf{Inference Providers:} Inference providers should have sufficient technical knowledge and computational resources to execute the inference tasks they accept. They should understand the requirements for submitting predictions in a format supported by the marketplace.
 
 
@@ -407,8 +435,9 @@ The user interface should minimize the technical knowledge required to submit re
 
 \begin{itemize}
 \item \textbf{Web3 browser compatibility:} The user-facing application must be accessed through a web browser that supports authentication with either an embedded wallet or a compatible Web3 wallet extension, and authorization of blockchain transactions through the selected wallet.
-\item \textbf{Inference type and data compatibility:} The system is restricted to regression-based inference for the initial project. Inference requests must provide input data in a supported format, and provider predictions must conform to the expected numerical output format so that results can be validated and aggregated consistently.
+\item \textbf{Inference type and data compatibility:} The system is restricted to regression-based inference for the initial project, for tasks whose ground truth becomes available from a third-party source after the prediction is made. Inference requests must provide input data in a supported format, and provider predictions must conform to the expected numerical output format so that results can be validated and aggregated consistently.
 \item \textbf{Blockchain integration:} Marketplace operations that require on-chain execution must be compatible with the blockchain network selected for the project. The system must account for possible transaction delays or failures.
+\item \textbf{Ground truth availability:} Reputation updates and rewards for a request depend on a third-party ground truth source reporting the outcome after the request's resolution time. The system must account for the source being late or unavailable, or reporting values whose origin cannot be verified.
 \end{itemize}
 
 
@@ -422,7 +451,7 @@ This section lists the stakeholder requirements for DAIIM, grouped by the stakeh
 
 \noindent \begin{itemize}
 
-\item[SR\refstepcounter{srnum}\thesrnum \label{SR_DefineTask}] Task requesters shall be able to define their own machine learning task, including the type of input the task takes and the type of output it produces.
+\item[SR\refstepcounter{srnum}\thesrnum \label{SR_DefineTask}] Task requesters shall be able to define their own machine learning task, including the type of input the task takes, the type of output it produces, and the real-world outcome that its predictions will later be compared against.
 
 \item[SR\refstepcounter{srnum}\thesrnum \label{SR_RequestInference}] Task requesters shall be able to submit an inference request for a defined task and receive a result for that request.
 
@@ -430,7 +459,7 @@ This section lists the stakeholder requirements for DAIIM, grouped by the stakeh
 
 \item[SR\refstepcounter{srnum}\thesrnum \label{SR_ResilientService}] Task requesters shall receive results for their inference requests even when some inference providers are unavailable.
 
-\item[SR\refstepcounter{srnum}\thesrnum \label{SR_ResultQuality}] Task requesters shall receive information about the quality of each inference result, so that they can judge how much to trust it.
+\item[SR\refstepcounter{srnum}\thesrnum \label{SR_ResultQuality}] Task requesters shall receive information about the quality of each inference result, including how close it was to the true outcome once that outcome is known, so that they can judge how much to trust it and future results for the same task.
 
 \item[SR\refstepcounter{srnum}\thesrnum \label{SR_NoCentralAuthority}] Task requesters shall be able to obtain inferences without relying on a single organization to coordinate the request, supply the prediction, or control the result.
 
@@ -448,7 +477,7 @@ This section lists the stakeholder requirements for DAIIM, grouped by the stakeh
 
 \item[SR\refstepcounter{srnum}\thesrnum \label{SR_ProviderProfit}] Inference providers shall be able to earn a profit by supplying accurate predictions to the network.
 
-\item[SR\refstepcounter{srnum}\thesrnum \label{SR_RewardAccuracy}] Inference providers shall be rewarded according to the accuracy of their predictions, so that supplying honest, accurate predictions is more profitable than supplying dishonest or careless ones.
+\item[SR\refstepcounter{srnum}\thesrnum \label{SR_RewardAccuracy}] Inference providers shall be rewarded according to the accuracy of their predictions, measured against the true outcome once it is known rather than against the predictions of other providers, so that supplying honest, accurate predictions is more profitable than supplying dishonest or careless ones.
 
 \item[SR\refstepcounter{srnum}\thesrnum \label{SR_AutomaticPayment}] Inference providers shall receive payment for their predictions without manual intervention from the task requester or any third party.
 
@@ -473,7 +502,7 @@ This section lists the stakeholder requirements for DAIIM, grouped by the stakeh
 \begin{itemize}
 \item Name: Priya Nair
 \item Description: Priya is 41 and coordinates emergency management for a mid-sized town on a flood-prone river, in a region that also has an annual wildfire season. She decides when to issue flood warnings and evacuation orders, and when to pre-position firefighting resources. She currently relies on a single forecasting service, and has to justify every decision to the town council.
-\item Goals: Receive river-level forecasts 24 to 48 hours ahead, and wildfire risk estimates during fire season, that combine predictions from multiple independent sources. See how much the sources agree, so she knows how much to trust each forecast. Keep costs predictable and within the town's budget.
+\item Goals: Receive river-level forecasts 24 to 48 hours ahead, and forecasts of the daily fire weather index during fire season, that combine predictions from multiple independent sources. See how much the sources agree, and how accurate past forecasts turned out to be, so she knows how much to trust each forecast. Keep costs predictable and within the town's budget.
 \item Frustrations: Her current service is a black box: it gives one number with no indication of confidence, and she has no alternative when it is wrong or unavailable. A missed flood forecast the previous spring left the town unprepared. She has no interest in learning about cryptocurrency or managing digital wallets.
 \item Technical Ability: Comfortable with spreadsheets, web dashboards, and mapping tools. No programming experience and no experience with blockchain or Web3 applications.
 \end{itemize}
@@ -482,7 +511,7 @@ This section lists the stakeholder requirements for DAIIM, grouped by the stakeh
 \begin{itemize}
 \item Name: Daniel Okafor
 \item Description: Daniel is 29 and works as a software developer. In his spare time he builds machine learning models that predict next-day stock prices from historical market data. His models perform well in backtests, but he has no way to earn money from them other than trading with his own savings.
-\item Goals: Earn a steady side income by supplying predictions from his models. Get paid automatically and promptly for good predictions. Build a visible track record that shows his models are reliable. Keep the cost of submitting each prediction low enough that participating is worthwhile.
+\item Goals: Earn a steady side income by supplying predictions from his models. Get paid automatically for good predictions as soon as the prices he predicted are known. Build a visible track record that shows his models are reliable. Keep the cost of submitting each prediction low enough that participating is worthwhile.
 \item Frustrations: Selling predictions usually requires connections at a fund. Trading his own money exposes him to large losses. Prediction platforms he has tried were unclear about how payouts were calculated.
 \item Technical Ability: Strong Python programmer who regularly uses machine learning libraries. Owns a cryptocurrency wallet and has used decentralized finance applications.
 \end{itemize}
@@ -628,7 +657,7 @@ User (requester or provider)
 \textbf{Main Success Scenario}
 \begin{enumerate}
 \item User navigates to the "Browse Marketplace" section of the DAIIM web application.
-\item System displays a list of available items (providers, reputations, tasks, etc.) in the marketplace.
+\item System displays a list of available items (providers, reputations, tasks and the accuracy of their past results, etc.) in the marketplace.
 \end{enumerate}
 
 \textbf{Alternative Flows}
@@ -641,7 +670,7 @@ User (requester or provider)
 \item User has successfully browsed the marketplace information.
 \end{itemize}
 
-\textbf{Related Requirements:} \rref{FR_PublicAccess}, \rref{FR_TaskBrowsing}, \nfrref{NFR_TwoClickAccess}, \nfrref{NFR_PublicPagesPrivacy}, \nfrref{NFR_ErrorVisibility}, \nfrref{NFR_BrowserSupport}.
+\textbf{Related Requirements:} \rref{FR_PublicAccess}, \rref{FR_TaskBrowsing}, \rref{FR_TaskAccuracy}, \nfrref{NFR_TwoClickAccess}, \nfrref{NFR_PublicPagesPrivacy}, \nfrref{NFR_ErrorVisibility}, \nfrref{NFR_BrowserSupport}.
 
 \refstepcounter{ucnum} \label{UC_CreateTask}
 \subsection{\ucref{UC_CreateTask}: Create an inference task}
@@ -668,6 +697,7 @@ Authenticated user
 \begin{itemize}
 \item 2a. User cancels the task creation process: System discards the entered information and returns the user to the previous page.
 \item 3a. System detects missing or invalid information: System displays an error message and prompts the user to correct the information before proceeding.
+\item 3b. The resolution delay is not longer than the time needed for the acceptance, commit, and reveal phases: System displays an error stating the shortest allowed resolution delay and prompts the user to correct it.
 \end{itemize}
 
 \textbf{Postconditions}
@@ -675,7 +705,7 @@ Authenticated user
 \item The new inference task is created in the on-chain program
 \end{itemize}
 
-\textbf{Related Requirements:} \rref{FR_InferenceTaskCreation}, \rref{FR_InferenceTaskDefinition}, \rref{FR_TaskMinimumProviders}, \rref{FR_MinimumProvidersFloor}, \rref{FR_TaskAcceptancePeriod}, \rref{FR_TransactionAuthorization}, \rref{FR_TransactionPreview}, \ref{SA_BalanceCheck}, \ref{SA_SignedTransactionsOnly}, \nfrref{NFR_ErrorVisibility}, \nfrref{NFR_TransactionConfirmation}, \nfrref{NFR_TwoClickAccess}.
+\textbf{Related Requirements:} \rref{FR_InferenceTaskCreation}, \rref{FR_InferenceTaskDefinition}, \rref{FR_TaskMinimumProviders}, \rref{FR_MinimumProvidersFloor}, \rref{FR_TaskAcceptancePeriod}, \rref{FR_TaskGroundTruth}, \rref{FR_TaskResolutionDelay}, \rref{FR_ResolutionDelayFloor}, \rref{FR_TransactionAuthorization}, \rref{FR_TransactionPreview}, \ref{SA_BalanceCheck}, \ref{SA_SignedTransactionsOnly}, \nfrref{NFR_ErrorVisibility}, \nfrref{NFR_TransactionConfirmation}, \nfrref{NFR_TwoClickAccess}.
 
 \refstepcounter{ucnum} \label{UC_ProviderRegistration}
 \subsection{\ucref{UC_ProviderRegistration}: Register as an inference provider for a task}
@@ -742,7 +772,7 @@ Requester
 \item Requester selects the desired task from the list of available tasks.
 \item Requester provides the required input data for the inference request.
 \item System validates the input data and checks for any errors or inconsistencies.
-\item System displays token cost and estimated time for the inference request.
+\item System displays the token cost, the estimated time until the aggregated result is available, and the resolution time at which the ground truth is expected.
 \item Requester confirms the submission of the inference request and authorizes the payment.
 \item System processes the payment, deducts the appropriate amount of tokens from the requester's wallet, and holds the funds in escrow.
 \item System processes the inference request and stores data in a secure location.
@@ -766,7 +796,7 @@ Requester
 \item The inference request is submitted and requester awaits result.
 \end{itemize}
 
-\textbf{Related Requirements:} \rref{FR_RequestSubmission}, \rref{FR_RequestValidation}, \rref{FR_RequestPayment}, \rref{FR_RequestBroadcast}, \rref{FR_MinimumAcceptance}, \rref{FR_RequestHistory}, \rref{FR_TransactionAuthorization}, \rref{FR_TransactionPreview}, \rref{FR_TransactionStatus}, \rref{FR_InputAccessRestriction}, \rref{FR_InputNotOnChain}, \rref{FR_InputDeletion}, \ref{SA_NoDuplicateSubmission}, \ref{SA_BalanceCheck}, \ref{SA_TransactionSimulation}, \ref{SA_ChargeEqualsAuthorized}, \ref{SA_FailureRetry}, \nfrref{NFR_ErrorVisibility}, \nfrref{NFR_ProgressStatus}, \nfrref{NFR_TransactionConfirmation}, \nfrref{NFR_DataEncryption}, \nfrref{NFR_InputDataAccess}, \nfrref{NFR_ConcurrentRequests}, \nfrref{NFR_FinalState}, \ref{SA_TLS}.
+\textbf{Related Requirements:} \rref{FR_RequestSubmission}, \rref{FR_RequestValidation}, \rref{FR_RequestPayment}, \rref{FR_RequestBroadcast}, \rref{FR_TaskResolutionDelay}, \rref{FR_MinimumAcceptance}, \rref{FR_RequestHistory}, \rref{FR_TransactionAuthorization}, \rref{FR_TransactionPreview}, \rref{FR_TransactionStatus}, \rref{FR_InputAccessRestriction}, \rref{FR_InputNotOnChain}, \rref{FR_InputDeletion}, \ref{SA_NoDuplicateSubmission}, \ref{SA_BalanceCheck}, \ref{SA_TransactionSimulation}, \ref{SA_ChargeEqualsAuthorized}, \ref{SA_FailureRetry}, \nfrref{NFR_ErrorVisibility}, \nfrref{NFR_ProgressStatus}, \nfrref{NFR_TransactionConfirmation}, \nfrref{NFR_DataEncryption}, \nfrref{NFR_InputDataAccess}, \nfrref{NFR_ConcurrentRequests}, \nfrref{NFR_FinalState}, \ref{SA_TLS}.
 
 \refstepcounter{ucnum} \label{UC_AcceptRequest}
 \subsection{\ucref{UC_AcceptRequest}: Accept an inference request for a task}
@@ -781,7 +811,7 @@ Provider
 
 \textbf{Main Success Scenario}
 \begin{enumerate}
-\item System broadcasts the inference request to all registered providers for the task, indicating the request, expected payout, stake amount, and deadline.
+\item System broadcasts the inference request to all registered providers for the task, indicating the request, expected payout, stake amount, deadline, and resolution time.
 \item Provider receives the inference request and reviews the details.
 \item Provider accepts the inference request.
 \item System verifies that the provider has sufficient funds to stake to accept the request.
@@ -862,7 +892,8 @@ from valid predictions of providers with non-zero reputation, using the
 weighted-median algorithm specified in Appendix~A
 (\nameref{App_WeightedMedian}) and the snapshot defined in
 \rref{FR_PredictionAggregation}.
-\item System displays the final inference result in the requester's dashboard, along with the accuracy information and number of provider results used.
+\item System displays the final inference result in the requester's dashboard, along with the minimum and maximum of the included predictions, the number of provider results used, and the resolution time at which the ground truth is expected.
+\item The on-chain program releases the stake reservations made for the request and sets the request's status to Awaiting Ground Truth.
 \item System removes the input data and predictions from the secure location to maintain privacy and data retention policies after a set retention time has elapsed.
 \end{enumerate}
 
@@ -875,9 +906,50 @@ weighted-median algorithm specified in Appendix~A
 \textbf{Postconditions}
 \begin{itemize}
 \item Final result is successfully calculated and stored, and the result is displayed to the requester.
+\item The request's stake reservations are released, and the request is awaiting its ground truth (\ucref{UC_RecordGroundTruth}).
 \end{itemize}
 
-\textbf{Related Requirements:} \rref{FR_MinimumPredictions}, \rref{FR_PredictionAggregation}, \rref{FR_FinalResultDelivery}, \rref{FR_ResultSpread}, \rref{FR_RequestHistory}, \rref{FR_OnChainRecords}, \rref{FR_InputDeletion}, \ref{SA_NoDuplicateSubmission}, \nfrref{NFR_ReputationWeightedAggregate}, \nfrref{NFR_AggregationArithmeticErrors}, \nfrref{NFR_PredictionsHidden}, \nfrref{NFR_FinalState}.
+\textbf{Related Requirements:} \rref{FR_MinimumPredictions}, \rref{FR_PredictionAggregation}, \rref{FR_FinalResultDelivery}, \rref{FR_ResultSpread}, \rref{FR_RequestHistory}, \rref{FR_StakeReservationRelease}, \rref{FR_AwaitingGroundTruth}, \rref{FR_OnChainRecords}, \rref{FR_InputDeletion}, \ref{SA_NoDuplicateSubmission}, \nfrref{NFR_ReputationWeightedAggregate}, \nfrref{NFR_AggregationArithmeticErrors}, \nfrref{NFR_PredictionsHidden}, \nfrref{NFR_FinalState}.
+
+\refstepcounter{ucnum} \label{UC_RecordGroundTruth}
+\subsection{\ucref{UC_RecordGroundTruth}: Record the ground truth for an inference request}
+
+\textbf{Primary Actor}
+System (the ground truth relay, with the task's ground truth source)
+
+\textbf{Preconditions}
+\begin{itemize}
+\item The final inference result for the request has been calculated, and the request's status is Awaiting Ground Truth.
+\item The request's resolution time has passed.
+\end{itemize}
+
+\textbf{Main Success Scenario}
+\begin{enumerate}
+\item The ground truth relay requests the ground truth for the inference request from the ground truth source identified in the task definition.
+\item The ground truth source reports the observed value.
+\item The ground truth relay confirms that the value was reported by the task's ground truth source for the request's resolution time.
+\item The ground truth relay submits the value to the on-chain program, authorized as the ground truth relay.
+\item The on-chain program verifies that the value was submitted by the authorized ground truth relay, that the request's resolution time has passed and its ground truth deadline has not, that no ground truth has already been recorded for the request, and that the value conforms to the task's output schema.
+\item The on-chain program records the ground truth and the time it was recorded.
+\item System displays the ground truth to the requester, along with the absolute difference between the ground truth and the final inference result.
+\item The on-chain program updates provider reputations for the request (\ucref{UC_UpdateReputation}).
+\end{enumerate}
+
+\textbf{Alternative Flows}
+\begin{itemize}
+\item 2a. The ground truth source has not yet reported the value, or cannot be reached: The ground truth relay tries again later. Use case resumes at step 1.
+\item 2b. The ground truth deadline passes without a ground truth being recorded: The on-chain program records the request's ground truth as unavailable and does not change any provider's reputation for the request. System notifies the requester and the providers whose predictions were included in the aggregate. Rewards are distributed as in \ucref{UC_DistributeRewards}, and the use case ends.
+\item 3a. The ground truth relay cannot confirm that the value came from the task's ground truth source: The relay discards the value and does not submit it. Use case resumes at step 1.
+\item 5a. The value was not submitted by the authorized ground truth relay, or does not conform to the task's output schema: The on-chain program rejects the value and records nothing.
+\item 5b. A ground truth has already been recorded for the request: The on-chain program rejects the value, and the recorded ground truth is unchanged.
+\end{itemize}
+
+\textbf{Postconditions}
+\begin{itemize}
+\item The request's ground truth is recorded on the blockchain and cannot be changed, or the request's ground truth is recorded as unavailable.
+\end{itemize}
+
+\textbf{Related Requirements:} \rref{FR_TaskGroundTruth}, \rref{FR_TaskResolutionDelay}, \rref{FR_AwaitingGroundTruth}, \rref{FR_GroundTruthRetrieval}, \rref{FR_GroundTruthSourceCheck}, \rref{FR_GroundTruthVerification}, \rref{FR_GroundTruthRelayAuthority}, \rref{FR_OneGroundTruth}, \rref{FR_GroundTruthResultDelivery}, \rref{FR_GroundTruthMissing}, \rref{FR_GroundTruthMissingRewards}, \rref{FR_RequestHistory}, \rref{FR_OnChainRecords}, \ref{SA_NoDuplicateSubmission}, \nfrref{NFR_ProgressStatus}, \nfrref{NFR_FinalState}, \nfrref{NFR_RelayKeyProtection}.
 
 \refstepcounter{ucnum} \label{UC_UpdateReputation}
 \subsection{\ucref{UC_UpdateReputation}: Update and maintain provider reputation}
@@ -887,33 +959,36 @@ System
 
 \textbf{Preconditions}
 \begin{itemize}
-\item The final inference result has been calculated.
+\item The ground truth for the inference request has been recorded (\ucref{UC_RecordGroundTruth}).
 \end{itemize}
 
 \textbf{Main Success Scenario}
 \begin{enumerate}
 
-\item The on-chain program calculates the accuracy of each provider's
-prediction by comparing it to the final inference result produced using the
-weighted-median algorithm in Appendix~A (\nameref{App_WeightedMedian}).
-\item The on-chain program calculates and applies the reputation score update
-for each provider whose valid prediction was included in the aggregate, as
+\item The on-chain program calculates the error of each included provider's
+prediction as the absolute difference between the prediction and the recorded
+ground truth.
+\item The on-chain program calculates and applies the reputation change for
+each provider whose valid prediction was included in the aggregate and who is
+still registered for the task, using the
+\nameref{App_ConfidenceBasedReputationUpdate} algorithm in Appendix~A, as
 specified in \rref{FR_UpdateProviderReputations}.
 \end{enumerate}
 
 \textbf{Alternative Flows}
 \begin{itemize}
-\item 1a. System encounters an error during the accuracy calculation or reputation update process: System retries the operation.
+\item 1a. System encounters an error during the error calculation or reputation update process: System retries the operation.
 \item 2a. System calculates a reputation score that is below the minimum threshold for the task: System informs the provider that their reputation score has fallen below the minimum threshold and the consequences, unregisters them from the task, and burns their staked tokens.
 \item 2b. Provider has been slashed for at least REPEAT\_OFFENSE\_COUNT of the last REPEAT\_OFFENSE\_WINDOW: Provider is notified of offense and concequences. Provider is unregistered from the task and tokens are burned.
+\item 2c. A provider whose prediction was included is no longer registered for the task: The on-chain program does not update that provider's reputation, and the provider is not eligible for a reward for the request.
 \end{itemize}
 
 \textbf{Postconditions}
 \begin{itemize}
-\item Provider reputations are updated based on the accuracy of their predictions, and any providers with reputations below the minimum threshold are unregistered from the task.
+\item Provider reputations are updated based on how close their predictions were to the ground truth, and any providers with reputations below the minimum threshold are unregistered from the task.
 \end{itemize}
 
-\textbf{Related Requirements:} \rref{FR_PredictionPhaseEnd}, \rref{FR_UpdateProviderReputations}, \rref{FR_SlashInvalidPrediction}, \rref{FR_ProviderForcedUnregistration}, \rref{FR_OnChainRecords}, \ref{SA_ProviderStatusCheck}, \nfrref{NFR_ReputationWeightedAggregate}, \nfrref{NFR_AggregationArithmeticErrors}.
+\textbf{Related Requirements:} \rref{FR_PredictionPhaseEnd}, \rref{FR_GroundTruthVerification}, \rref{FR_UpdateProviderReputations}, \rref{FR_ReputationRange}, \rref{FR_SlashInvalidPrediction}, \rref{FR_ProviderForcedUnregistration}, \rref{FR_OnChainRecords}, \ref{SA_ProviderStatusCheck}, \nfrref{NFR_ReputationWeightedAggregate}, \nfrref{NFR_AggregationArithmeticErrors}, \nfrref{NFR_GroundTruthReputationUpdate}, \nfrref{NFR_AccurateMinority}.
 
 \refstepcounter{ucnum} \label{UC_DistributeRewards}
 \subsection{\ucref{UC_DistributeRewards}: Distribute rewards to inference providers}
@@ -923,13 +998,15 @@ System
 
 \textbf{Preconditions}
 \begin{itemize}
-\item The final inference result has been calculated, and provider reputations have been updated.
+\item The request has been resolved: either its ground truth has been recorded and provider reputations have been updated (\ucref{UC_UpdateReputation}), or its ground truth has been recorded as unavailable (\ucref{UC_RecordGroundTruth}).
 \end{itemize}
 
 \textbf{Main Success Scenario}
 \begin{enumerate}
 \item The on-chain program calculates and distributes rewards for eligible
-providers according to \rref{FR_DistributeRewards}.
+providers according to \rref{FR_DistributeRewards}, or according to
+\rref{FR_GroundTruthMissingRewards} if the ground truth was recorded as
+unavailable.
 \item The on-chain program automatically transfers rewards to each eligible
 provider's wallet using the escrowed payment for the request.
 \item The system displays the confirmed on-chain transfers and updated balances
@@ -953,7 +1030,7 @@ to each provider.
 \item No tokens for the request remain in escrow, and the request status is ``Completed''.
 \end{itemize}
 
-\textbf{Related Requirements:} \rref{FR_DistributeRewards}, \rref{FR_RewardTransferFailure}--\rref{FR_RequestCompletion}, \rref{FR_ProviderDashboard}, \rref{FR_OnChainRecords}, \ref{SA_NoDuplicateSubmission}, \ref{SA_RewardValidation}, \ref{SA_ProviderStatusCheck}, \nfrref{NFR_AggregationArithmeticErrors}, \nfrref{NFR_FinalState}, \nfrref{NFR_TransactionConfirmation}.
+\textbf{Related Requirements:} \rref{FR_DistributeRewards}, \rref{FR_GroundTruthMissingRewards}, \rref{FR_RewardTransferFailure}--\rref{FR_RequestCompletion}, \rref{FR_ProviderDashboard}, \rref{FR_OnChainRecords}, \ref{SA_NoDuplicateSubmission}, \ref{SA_RewardValidation}, \ref{SA_ProviderStatusCheck}, \nfrref{NFR_AggregationArithmeticErrors}, \nfrref{NFR_FinalState}, \nfrref{NFR_TransactionConfirmation}.
 
 \refstepcounter{ucnum} \label{UC_CancelRequest}
 \subsection{\ucref{UC_CancelRequest}: Cancel an inference request with too few participating providers}
@@ -997,7 +1074,7 @@ Provider
 \textbf{Main Success Scenario}
 \begin{enumerate}
 \item Provider requests to unregister from a task.
-\item System verifies that the provider is registered for the task and has no pending inference requests.
+\item System verifies that the provider is registered for the task and that every inference request they accepted for the task has been resolved, cancelled, or failed.
 \item System prompts the provider to confirm the unregistration and informs them of any consequences, such as loss of reputation or forfeiture of staked tokens.
 \item Provider confirms the unregistration.
 \item System removes the provider from the list of registered providers for the task and updates their profile accordingly.
@@ -1006,7 +1083,7 @@ Provider
 \textbf{Alternative Flows}
 \begin{itemize}
 \item 1a. Provider is not registered for the task they have selected: System sends an error message indicating that the provider is not registered for the task and cannot unregister.
-\item 2a. Provider has pending inference requests for the task: System sends an error message indicating that the provider cannot unregister until all pending requests are completed or withdrawn.
+\item 2a. Provider has accepted inference requests for the task that have not been resolved, including requests awaiting their ground truth: System sends an error message indicating that the provider cannot unregister until those requests are resolved, and shows the latest ground truth deadline among them.
 \item 4a. Provider does not confirm the unregistration: System cancels the unregistration process and maintains the provider's registration for the task.
 \end{itemize}
 
@@ -1117,6 +1194,11 @@ The functional requirements are grouped by the area of DAIIM they describe.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_TaskAcceptancePeriod}:] Each inference task definition shall specify the length of the acceptance period for the task's inference requests. The acceptance period for each request shall end this length of time after the request is broadcast.
 
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_TaskGroundTruth}:] Each inference task definition shall identify the third-party ground truth source for the task, and describe the observed value that the source will report as the ground truth for each of the task's inference requests.
+
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_TaskResolutionDelay}:] Each inference task definition shall specify a resolution delay. Each of the task's inference requests shall have a resolution time equal to the request's creation time plus the task's resolution delay.
+
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_ResolutionDelayFloor}:] The system shall reject an inference task definition if its resolution delay is not longer than COMMIT\_PERIOD plus REVEAL\_PERIOD plus the task's acceptance period.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_TaskBrowsing}:] The system shall allow all users to browse existing inference tasks and view each task's definition, required minimum provider stake, and number of registered providers.
 
@@ -1130,9 +1212,9 @@ The functional requirements are grouped by the area of DAIIM they describe.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_InferenceTaskRegistrationStaking}:] When a provider registers for an inference task, the system shall lock the required minimum stake for that task in escrow. The system shall return the provider's stake when the applicable conditions for releasing it are met.
 
-\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_ProviderWillingUnregistration}:] The system shall allow registered inference providers to unregister from an inference task, provided they have not accepted any active inference requests for that task. Upon unregistration, the provider shall be removed from the list of registered providers for the task, and the provider's remaining stake shall be returned or burned according to \rref{FR_ProviderUnregistrationStakeReturn}.
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_ProviderWillingUnregistration}:] The system shall allow registered inference providers to unregister from an inference task, provided that every inference request they accepted for that task has been cancelled, has failed, or has had its rewards distributed under \rref{FR_DistributeRewards} or \rref{FR_GroundTruthMissingRewards}. Upon unregistration, the provider shall be removed from the list of registered providers for the task, and the provider's remaining stake shall be returned or burned according to \rref{FR_ProviderUnregistrationStakeReturn}.
 
-\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_ProviderDashboard}:] The system shall allow inference providers to view their reputation score, staked tokens, and rewards earned for each inference task they are registered for.
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_ProviderDashboard}:] The system shall allow inference providers to view their reputation score, staked tokens, and rewards earned for each inference task they are registered for, and the resolution time of each request they accepted that has not yet been resolved.
 
 \end{itemize}
 
@@ -1150,7 +1232,7 @@ The functional requirements are grouped by the area of DAIIM they describe.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_RequestPayment}:] When submitting an inference request, the system shall require the requester to choose a payment amount in tokens greater than the minimum and prompt them to authorize, through their connected wallet, a transaction transferring that amount of tokens into escrow.
 
-\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_RequestBroadcast}:] After an inference request is submitted, the system shall broadcast its task definition, proposed payment amount, acceptance-period expiry time, commit deadline, and latest possible reveal deadline to every provider registered for the task. When the commit phase ends, the system shall broadcast the actual reveal deadline to every accepted provider.
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_RequestBroadcast}:] After an inference request is submitted, the system shall broadcast its task definition, proposed payment amount, acceptance-period expiry time, commit deadline, latest possible reveal deadline, and resolution time to every provider registered for the task. When the commit phase ends, the system shall broadcast the actual reveal deadline to every accepted provider.
 
 \end{itemize}
 
@@ -1182,7 +1264,7 @@ The functional requirements are grouped by the area of DAIIM they describe.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_StakeReservation}:] When a provider accepts an inference request, the system shall reserve $(\text{MINIMUM\_TASK\_PROVIDERS} - 1) \times \text{PROPOSED\_PAYMENT\_AMOUNT}$ of the provider's stake for the task for that request, where MINIMUM\_TASK\_PROVIDERS is the task's minimum number of participating providers (\rref{FR_TaskMinimumProviders}) and PROPOSED\_PAYMENT\_AMOUNT is the request's per-provider compensation. Reserving stake shall not transfer any tokens. The system shall reject the acceptance if the provider's stake for the task, minus all of the provider's existing reservations for the task, minus the new reservation, would be less than MINIMUM\_PROVIDER\_STAKE.
 
-\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_StakeReservationRelease}:] When an inference request is completed or cancelled, the system shall release every reservation made for it under \rref{FR_StakeReservation}, except for any amount paid out under \rref{FR_CancellationCompensation}.
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_StakeReservationRelease}:] When the final aggregated result for an inference request is stored, or the request is cancelled or fails, the system shall release every reservation made for it under \rref{FR_StakeReservation}, except for any amount paid out under \rref{FR_CancellationCompensation}.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_CancellationCompensation}:] When an inference request is cancelled under \rref{FR_MinimumPredictions}, the system shall pay PROPOSED\_PAYMENT\_AMOUNT to each provider that submitted a valid revealed prediction for the request. The total shall be taken in equal parts from the reservations of the accepting providers whose reveal was rejected under \rref{FR_PredictionValidation}, who did not commit, or who did not reveal. These compensation transfers do not replace slashing required by \rref{FR_SlashNoCommit}, \rref{FR_SlashNoReveal}, or \rref{FR_SlashInvalidPrediction}.
 
@@ -1194,11 +1276,37 @@ The functional requirements are grouped by the area of DAIIM they describe.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_PredictionAggregation}:] The on-chain program shall aggregate only valid revealed predictions from providers whose reputation score at the end of the reveal phase, before any reputation updates for that request, is non-zero. For each included prediction, its weight shall be that reputation score divided by the sum of the reputation scores of all included providers. The on-chain program shall calculate and store the final numerical result using the weighted-median algorithm specified in Appendix~A (\nameref{App_WeightedMedian}).
 
-\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_FinalResultDelivery}:] The system shall return the final aggregated result, time elapsed since submitting the request, and the number of provider predictions included in the aggregation to the user that submitted the inference request.
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_FinalResultDelivery}:] The system shall return the final aggregated result, time elapsed since submitting the request, the number of provider predictions included in the aggregation, and the request's resolution time to the user that submitted the inference request.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_ResultSpread}:] The system shall return, with each final aggregated result, the minimum and maximum of the predictions included in the aggregation.
 
-\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_RequestHistory}:] The system shall allow requesters to view the status of each inference request they have submitted and, once available, its final aggregated result.
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_RequestHistory}:] The system shall allow requesters to view the status of each inference request they have submitted and, once available, its final aggregated result and ground truth.
+
+\end{itemize}
+
+\subsection{Ground Truth and Resolution}
+
+\noindent \begin{itemize}
+
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_AwaitingGroundTruth}:] After the final aggregated result for an inference request is stored, the on-chain program shall set the request's status to Awaiting Ground Truth. The request shall keep this status until its ground truth is recorded under \rref{FR_GroundTruthVerification} or its ground truth deadline passes under \rref{FR_GroundTruthMissing}.
+
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_GroundTruthRetrieval}:] Once an inference request's resolution time has passed, the ground truth relay shall obtain the request's ground truth from the ground truth source identified in the task definition (\rref{FR_TaskGroundTruth}) and submit it to the on-chain program. If the source has not yet reported the value, or cannot be reached, the relay shall try again until the request's ground truth deadline.
+
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_GroundTruthSourceCheck}:] The ground truth relay shall submit a ground truth value only after confirming that the value was reported by the task's ground truth source for the request's resolution time. The relay shall discard any value it cannot confirm.
+
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_GroundTruthVerification}:] The on-chain program shall record a ground truth value for an inference request only if the value was submitted by the authorized ground truth relay, the request's resolution time has passed, the request's ground truth deadline has not passed, and the value conforms to the task's output schema. The program shall reject any other submitted value.
+
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_GroundTruthRelayAuthority}:] The on-chain program shall store the identity of the authorized ground truth relay, and shall allow only the DAIIM team to change it.
+
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_OneGroundTruth}:] The on-chain program shall record at most one ground truth value for each inference request, and shall not change a ground truth value once it is recorded.
+
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_GroundTruthResultDelivery}:] After the ground truth for an inference request is recorded, the system shall show the requester the ground truth value and the absolute difference between it and the request's final aggregated result.
+
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_GroundTruthMissing}:] Each inference request shall have a ground truth deadline equal to its resolution time plus GROUND\_TRUTH\_WAIT\_PERIOD. If no ground truth has been recorded for the request by this deadline, the on-chain program shall record the request's ground truth as unavailable and shall not change any provider's reputation for the request, and the system shall notify the requester and the providers whose predictions were included in the aggregate.
+
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_GroundTruthMissingRewards}:] When the ground truth for an inference request is recorded as unavailable, the on-chain program shall distribute the request's reward among the providers whose predictions were included in the final aggregated result and who are still registered for the task, in proportion to their aggregation weights under \rref{FR_PredictionAggregation}.
+
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_TaskAccuracy}:] The system shall display, for each inference task, the MAE of the task's final aggregated results and the MAE of each registered provider's predictions for the task, each calculated over the task's inference requests whose ground truth has been recorded, together with the number of those requests.
 
 \end{itemize}
 
@@ -1206,11 +1314,11 @@ The functional requirements are grouped by the area of DAIIM they describe.
 
 \noindent \begin{itemize}
 
-\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_UpdateProviderReputations}:] After the final aggregated result for an inference request is computed, the on-chain program shall update the reputation of every provider whose valid prediction was included in the aggregate under \rref{FR_PredictionAggregation}, using the \nameref{App_ConfidenceBasedReputationUpdate} algorithm in Appendix~A. The algorithm shall use the reputation scores at the end of the reveal phase, before any reputation updates for that request.
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_UpdateProviderReputations}:] When the ground truth for an inference request is recorded, the on-chain program shall update the reputation of every provider whose valid prediction was included in the aggregate under \rref{FR_PredictionAggregation} and who is still registered for the task, using the \nameref{App_ConfidenceBasedReputationUpdate} algorithm in Appendix~A. The algorithm shall compare each prediction with the recorded ground truth, shall use the aggregation weights from \rref{FR_PredictionAggregation}, and shall apply each change to the provider's reputation score at the time of the update.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_ReputationRange}:] The system shall maintain each provider's reputation score within the inclusive range $[0,100]$
 
-\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_DistributeRewards}:] After applying the reputation updates for an inference request, the on-chain program shall calculate and automatically distribute the request's reward among all providers whose predictions contributed to the final aggregated result and whose reputation did not decrease as a result of the request. The reward shares shall be proportional to those eligible providers' reputation scores after the updates have been applied.
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_DistributeRewards}:] After applying the reputation updates for an inference request under \rref{FR_UpdateProviderReputations}, the on-chain program shall calculate and automatically distribute the request's reward among the providers whose reputation was updated for the request and whose reputation change for the request, as calculated in Appendix~A before the range limit is applied, is zero or positive. The reward shares shall be proportional to those eligible providers' reputation scores after the updates have been applied. If no provider is eligible, the on-chain program shall return the reward to the requester.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_RewardTransferFailure}:] If a reward transfer to a provider fails because the provider's wallet is invalid or cannot receive tokens, the system shall keep that provider's reward in escrow, record the transfer as unresolved, and set the request's status to Pending Transfer. Transfers to other providers and the requester's access to the final aggregated result shall not be affected.
 
@@ -1218,7 +1326,7 @@ The functional requirements are grouped by the area of DAIIM they describe.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_PendingTransferRetry}:] While a request is in Pending Transfer, the system shall allow a provider with an unresolved transfer to retry it. If the retried transfer succeeds, the system shall record the transfer as resolved.
 
-\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_PendingTransferDeadline}:] Each inference request shall have a pending transfer deadline equal to the actual end of its reveal phase plus PENDING\_TRANSFER\_PERIOD. If a reward transfer is still unresolved at this deadline, the system shall burn the held reward and record the transfer as forfeited.
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_PendingTransferDeadline}:] Each inference request shall have a pending transfer deadline equal to the time its rewards are distributed under \rref{FR_DistributeRewards} or \rref{FR_GroundTruthMissingRewards}, plus PENDING\_TRANSFER\_PERIOD. If a reward transfer is still unresolved at this deadline, the system shall burn the held reward and record the transfer as forfeited.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_RequestCompletion}:] The system shall set an inference request's status to Completed only after every reward transfer for the request has either succeeded or been forfeited under \rref{FR_PendingTransferDeadline}.
 \end{itemize}
@@ -1254,7 +1362,7 @@ The functional requirements are grouped by the area of DAIIM they describe.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_TransactionVerification}:] The system shall provide, for each transaction a user has authorized, the transaction identifier needed to look up the transaction on the blockchain.
 
-\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_OnChainRecords}:] The system shall create and maintain each inference request, the provider registry and per-task reputations, request payments, provider stakes, aggregated results, reputation updates, and reward distributions on the blockchain.
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_OnChainRecords}:] The system shall create and maintain each inference request, the provider registry and per-task reputations, request payments, provider stakes, aggregated results, ground truth values, reputation updates, and reward distributions on the blockchain.
 
 \end{itemize}
 
@@ -1318,8 +1426,8 @@ parts of the SRS.  The label names should be meaningful mnemonics, not numbers.}
 \begin{itemize}
 \item User Profiles: User accounts associated with verified wallet addresses, with information shown to the user on their dashboard.
 \item Model Providers: Network contributors identified by a wallet address, with a list of registered inference tasks and a reputation for each task.
-\item Inference Tasks: A task defined by its description and input and output formats, with a list of registered inference providers.
-\item Inference Requests: A consumer's request for an inference task, including input data, requester information, each provider's commitment and reveal status, and the final aggregated inference.
+\item Inference Tasks: A task defined by its description, input and output formats, ground truth source, and resolution delay, with a list of registered inference providers.
+\item Inference Requests: A consumer's request for an inference task, including input data, requester information, each provider's commitment and reveal status, the final aggregated inference, and the ground truth once it is recorded.
 \item Token Economics: Network-wide totals describing token supply, staking, escrow, burns, and reward distributions.
 \item Network Participation Metrics: Measurements summarizing model providers' participation in inference tasks and requests across the network.
 \end{itemize}
@@ -1352,6 +1460,9 @@ Inference Task & Task ID & Identifier & Unique task identifier\\
  & Output schema & JSON & Valid prediction format\\
  & Minimum providers & Integer & Required participants per request\\
  & Acceptance period & Duration & Time allowed for providers to accept a request\\
+ & Ground truth description & String & Observed value that the task's predictions are compared against\\
+ & Ground truth source & Identifier & Third-party source that reports the ground truth for the task's requests\\
+ & Resolution delay & Duration & Time from a request's creation to its resolution time\\
  & Reputation tolerance & Number & Threshold for reputation changes\\
  & Baseline reputation & Number & Reputation assigned to a provider when they register for the task\\
  & Exit reputation threshold ($R_{\text{exit}}$) & Number & Positive reputation threshold for determining the stake returned upon voluntary unregistration\\
@@ -1361,7 +1472,7 @@ Inference Request & Request ID & Identifier & Unique request identifier\\
  & Requester wallet & Address & Wallet of the requester\\
  & Input data & JSON & Data submitted for inference\\
  & Cost & Number & Offered payment\\
- & Status & Status & Current request state and phase. Phase statuses include Acceptance, Commit, Reveal, and Finalization. Final states are Completed, Failed, and Cancelled. Pending Transfer means at least one reward transfer is unresolved\\
+ & Status & Status & Current request state and phase. Phase statuses include Acceptance, Commit, Reveal, Awaiting Ground Truth, and Resolution. Final states are Completed, Failed, and Cancelled. Pending Transfer means at least one reward transfer is unresolved\\
  & Unresolved transfers & List & Provider wallets and reward amounts held in escrow until transferred or burned\\
  & Provider commitments & Provider-to-hash list & Commitment digest submitted by each accepted provider\\
  & Commit times & Provider-to-timestamp list & Time each commitment was recorded\\
@@ -1369,8 +1480,14 @@ Inference Request & Request ID & Identifier & Unique request identifier\\
  & Revealed predictions & Provider-to-prediction list & Predictions revealed by providers; only schema-valid, matching reveals are used in aggregation\\
  & Reveal times & Provider-to-timestamp list & Time each reveal was submitted\\
  & Reveal statuses & Provider-to-status list & Whether each reveal was valid, mismatched, invalid, or missing\\
+ & Aggregation weights & Provider-to-number list & Weight of each prediction included in the aggregated result\\
  & Aggregated result & Output Type & Final inference result\\
  & Submission time & Timestamp & Request creation time\\
+ & Resolution time & Timestamp & Time at which the request's ground truth is expected to become available\\
+ & Ground truth & Output Type & Observed value reported by the task's ground truth source; empty until recorded\\
+ & Ground truth status & Status & Pending, Recorded, or Unavailable\\
+ & Ground truth time & Timestamp & Time the ground truth was recorded\\
+ & Reputation changes & Provider-to-number list & Reputation change applied to each included provider when the request was resolved\\
 Token Economics & Total minted & Number of tokens & Tokens minted across the network\\
  & Total staked & Number of tokens & Tokens staked by providers\\
  & Request escrow & Number of tokens & Tokens escrowed for inference requests\\
@@ -1404,6 +1521,10 @@ informed that blockchain records may be permanent and cannot necessarily be
 deleted. Data stored off-chain will be protected against unauthorized access
 and encrypted in transit and at rest where appropriate.
 
+Ground truth values are recorded on the blockchain and are publicly visible, so
+tasks should use ground truth that is already public and contains no personal
+information.
+
 % ============================================================== 
 \section{Non-Functional Requirements}
 
@@ -1436,7 +1557,11 @@ be covered in the Verification and Validation document.}
 
 \item[NFR\refstepcounter{nfrnum}\thenfrnum \label{NFR_ReputationWeightedAggregate}:] Simulation tests shall verify that the system's aggregate results match the weighted-median algorithm specified in Appendix~A (\nameref{App_WeightedMedian}) for the tested predictions and reputation weights, including the worked examples in that appendix.
 
-\item[NFR\refstepcounter{nfrnum}\thenfrnum \label{NFR_AggregationArithmeticErrors}:] For all predictions, reputation scores, and token amounts within their declared ranges, the aggregation, reputation, and reward calculations shall produce no overflow or underflow. Any arithmetic operation that would overflow shall cause the transaction to fail without changing on-chain state.
+\item[NFR\refstepcounter{nfrnum}\thenfrnum \label{NFR_AggregationArithmeticErrors}:] For all predictions, ground truth values, reputation scores, and token amounts within their declared ranges, the aggregation, reputation, and reward calculations shall produce no overflow or underflow. Any arithmetic operation that would overflow shall cause the transaction to fail without changing on-chain state.
+
+\item[NFR\refstepcounter{nfrnum}\thenfrnum \label{NFR_GroundTruthReputationUpdate}:] Simulation tests shall verify that the system's reputation updates match the \nameref{App_ConfidenceBasedReputationUpdate} algorithm in Appendix~A for the tested predictions, aggregation weights, and ground truth values, including the worked example in that appendix.
+
+\item[NFR\refstepcounter{nfrnum}\thenfrnum \label{NFR_AccurateMinority}:] In simulations where a minority of a task's providers make predictions that are consistently closer to the ground truth than those of the other providers, the minority's share of the task's total reputation shall increase over the simulated requests, verified through simulation.
 \end{itemize}
 
 \subsection{Usability}
@@ -1469,6 +1594,8 @@ be covered in the Verification and Validation document.}
 
 \item[NFR\refstepcounter{nfrnum}\thenfrnum \label{NFR_CommitSalt}:] The system shall use a salt of at least 256 bits using a cryptographically secure random number generator and persist it with the prediction until reveal completes, verified by inspection and simulation testing.
 
+\item[NFR\refstepcounter{nfrnum}\thenfrnum \label{NFR_RelayKeyProtection}:] The credential that authorizes the ground truth relay to submit ground truth shall be stored and used only by the relay, and shall be protected from unauthorized access, verified through security audits.
+
 \item[NFR\refstepcounter{nfrnum}\thenfrnum \label{NFR_PublicPagesPrivacy}:] Public pages shall display no personal information beyond what providers consented to, in accordance to PIPEDA.
 
 \end{itemize}
@@ -1477,7 +1604,7 @@ be covered in the Verification and Validation document.}
 
 \noindent \begin{itemize}
 
-\item[NFR\refstepcounter{nfrnum}\thenfrnum \label{NFR_FinalState}:] An inference request shall reach a final state (Completed, Failed, Cancelled) and all escrowed tokens shall be deposited, slashed, or burned before the final deadline for the request has elapsed, verified through simulation. The final deadline is the request's pending transfer deadline (\rref{FR_PendingTransferDeadline}); its latest possible time is the acceptance-period expiry plus COMMIT\_PERIOD, REVEAL\_PERIOD, and PENDING\_TRANSFER\_PERIOD.
+\item[NFR\refstepcounter{nfrnum}\thenfrnum \label{NFR_FinalState}:] An inference request shall reach a final state (Completed, Failed, Cancelled) and all escrowed tokens shall be deposited, slashed, or burned before the final deadline for the request has elapsed, verified through simulation. The final deadline is the request's pending transfer deadline (\rref{FR_PendingTransferDeadline}); its latest possible time is GROUND\_TRUTH\_WAIT\_PERIOD plus PENDING\_TRANSFER\_PERIOD after the request's resolution time (\rref{FR_TaskResolutionDelay}).
 
 \end{itemize}
 
@@ -1529,29 +1656,60 @@ This section describes how DAIIM supports machine-learning inference, evaluates
 prediction quality, and communicates the limitations of its results. The
 project scope focuses on regression tasks: each task defines its input and
 output schemas, providers submit numerical predictions, and the system combines
-those predictions into a reputation-weighted result.
+those predictions into a reputation-weighted result. Once a third-party source
+reports the ground truth for a request, the system compares each provider's
+prediction with it and updates the provider's reputation.
 
 \subsection{Evaluation Metrics}
 
-For regression tasks with available ground-truth values, DAIIM will evaluate
-predictions using mean absolute error (MAE), calculated as the arithmetic mean
-of the absolute differences between predicted and ground-truth values across
-evaluated requests:
+Every task within DAIIM's scope has a ground truth that becomes available after
+each request's resolution time (\rref{FR_TaskResolutionDelay}). DAIIM
+evaluates predictions against the ground truth in two ways.
+
+For reputation updates, DAIIM evaluates each prediction on a single request by
+its absolute error $\lvert p_i - G \rvert$, where $p_i$ is the prediction and
+$G$ is the ground truth. This error is compared with the reputation-weighted
+root-mean-square error of all the predictions included in that request's
+aggregated result (\nameref{App_ConfidenceBasedReputationUpdate}).
+
+To report accuracy over many requests, DAIIM uses mean absolute error (MAE),
+calculated as the arithmetic mean of the absolute differences between predicted
+and ground-truth values across evaluated requests:
 \[
 \mathrm{MAE} = \frac{1}{n}\sum_{i=1}^{n} \lvert \hat{y}_i - y_i \rvert,
 \]
 where $n$ is the number of evaluated requests, $\hat{y}_i$ is a predicted
 value, and $y_i$ is its ground-truth value. MAE will be reported in the units
-of the task's output. Ground truth may not exist or may become available only
-later. DAIIM will calculate and display MAE for available
-predictions and aggregated results.
+of the task's output, for each task's aggregated results and for each
+provider's predictions (\rref{FR_TaskAccuracy}). Requests whose ground truth
+was recorded as unavailable (\rref{FR_GroundTruthMissing}) are excluded.
 
 \subsection{Known Limitations}
 
-Commit-reveal prevents copying from visible earlier submissions, but does not prevent providers from colluding or sharing predictions off protocol. The system aggregates provider predictions but does not independently verify
-that the final result is correct. Decentralization, provider reputation, and
-staking are intended to encourage reliable predictions, but the system cannot
-guarantee that a result is accurate or suitable for its intended use.
+The aggregated result is delivered before its ground truth is known, so the
+system cannot guarantee that a result is accurate, or suitable for its intended
+use, when the requester receives it. Comparing the result with the ground truth
+later measures its accuracy but does not correct it.
+
+Reputations and rewards are only as accurate as the third-party ground truth
+source and DAIIM's ground truth relay. The relay confirms that a value came
+from the task's source, but neither the relay nor the on-chain program checks
+that the value is correct, and the on-chain program trusts the relay to report
+the source's value faithfully.
+
+Because reputations change only when requests are resolved, they lag behind
+providers' current performance by at least the task's resolution delay. A
+provider whose model becomes less accurate keeps its influence on results until
+its recent predictions are resolved.
+
+Reputation changes depend on each provider's error relative to the errors of
+the other providers on the same request. If every provider is equally
+inaccurate, no provider's reputation changes.
+
+Commit-reveal prevents copying from visible earlier submissions, but does not
+prevent providers from colluding or sharing predictions off protocol.
+Decentralization, provider reputation, and staking are intended to encourage
+reliable predictions.
 
 % ============================================================== 
 \section{Requirements Traceability Matrices}
@@ -1574,22 +1732,22 @@ documents.}
 Stakeholder Req & Use Case & Functional Req \\
 \midrule
 \srref{SR_DefineTask} & \ucref{UC_CreateTask}
-  & \rref{FR_InferenceTaskCreation}, \rref{FR_InferenceTaskDefinition}, \rref{FR_TaskMinimumProviders}, \rref{FR_MinimumProvidersFloor}, \rref{FR_TaskAcceptancePeriod} \\[0.5em]
+  & \rref{FR_InferenceTaskCreation}, \rref{FR_InferenceTaskDefinition}, \rref{FR_TaskMinimumProviders}, \rref{FR_MinimumProvidersFloor}, \rref{FR_TaskAcceptancePeriod}, \rref{FR_TaskGroundTruth}, \rref{FR_TaskResolutionDelay}, \rref{FR_ResolutionDelayFloor} \\[0.5em]
 
 \srref{SR_RequestInference} & \ucref{UC_SubmitRequest}, \ucref{UC_AggregateResult}
   & \rref{FR_RequestSubmission}, \rref{FR_RequestValidation}, \rref{FR_RequestPayment}, \rref{FR_RequestBroadcast}, \rref{FR_FinalResultDelivery}, \rref{FR_RequestHistory}, \ref{SA_ChargeEqualsAuthorized} \\[0.5em]
 
-\srref{SR_ReliableInference} & \ucref{UC_AggregateResult}, \ucref{UC_UpdateReputation}, \ucref{UC_CancelRequest}, \ucref{UC_SubmitPrediction}
-  & \rref{FR_TaskMinimumProviders}, \rref{FR_MinimumProvidersFloor}, \rref{FR_MinimumAcceptance}, \rref{FR_PredictionSubmission}, \rref{FR_OnePredictionPerProvider}, \rref{FR_PredictionValidation}, \rref{FR_PredictionPhaseEnd}, \rref{FR_MinimumPredictions}, \rref{FR_PredictionAggregation}, \rref{FR_UpdateProviderReputations}, \rref{FR_ReputationRange} \\[0.5em]
+\srref{SR_ReliableInference} & \ucref{UC_AggregateResult}, \ucref{UC_RecordGroundTruth}, \ucref{UC_UpdateReputation}, \ucref{UC_CancelRequest}, \ucref{UC_SubmitPrediction}
+  & \rref{FR_TaskMinimumProviders}, \rref{FR_MinimumProvidersFloor}, \rref{FR_ResolutionDelayFloor}, \rref{FR_MinimumAcceptance}, \rref{FR_PredictionSubmission}, \rref{FR_OnePredictionPerProvider}, \rref{FR_PredictionValidation}, \rref{FR_PredictionPhaseEnd}, \rref{FR_MinimumPredictions}, \rref{FR_PredictionAggregation}, \rref{FR_GroundTruthSourceCheck}, \rref{FR_GroundTruthVerification}, \rref{FR_GroundTruthRelayAuthority}, \rref{FR_OneGroundTruth}, \rref{FR_UpdateProviderReputations}, \rref{FR_ReputationRange} \\[0.5em]
 
-\srref{SR_ResilientService} & \ucref{UC_AcceptRequest}, \ucref{UC_SubmitPrediction}, \ucref{UC_CancelRequest}
-  & \rref{FR_AcceptancePeriodStart}, \rref{FR_AcceptancePeriodEnd}, \rref{FR_MaximumAcceptance}, \rref{FR_MinimumAcceptance}, \rref{FR_ProtocolCommitPeriod}, \rref{FR_ProtocolRevealPeriod}, \rref{FR_PredictionPhaseEnd}, \rref{FR_MinimumPredictions}, \ref{SA_ExpiryCheck}, \ref{SA_FailureRetry} \\[0.5em]
+\srref{SR_ResilientService} & \ucref{UC_AcceptRequest}, \ucref{UC_SubmitPrediction}, \ucref{UC_CancelRequest}, \ucref{UC_RecordGroundTruth}
+  & \rref{FR_AcceptancePeriodStart}, \rref{FR_AcceptancePeriodEnd}, \rref{FR_MaximumAcceptance}, \rref{FR_MinimumAcceptance}, \rref{FR_ProtocolCommitPeriod}, \rref{FR_ProtocolRevealPeriod}, \rref{FR_PredictionPhaseEnd}, \rref{FR_MinimumPredictions}, \rref{FR_GroundTruthRetrieval}, \rref{FR_GroundTruthMissing}, \ref{SA_ExpiryCheck}, \ref{SA_FailureRetry} \\[0.5em]
 
-\srref{SR_ResultQuality} & \ucref{UC_AggregateResult}
-  & \rref{FR_FinalResultDelivery}, \rref{FR_ResultSpread} \\[0.5em]
+\srref{SR_ResultQuality} & \ucref{UC_AggregateResult}, \ucref{UC_RecordGroundTruth}, \ucref{UC_BrowseMarketplace}
+  & \rref{FR_FinalResultDelivery}, \rref{FR_ResultSpread}, \rref{FR_GroundTruthResultDelivery}, \rref{FR_TaskAccuracy} \\[0.5em]
 
-\srref{SR_NoCentralAuthority} & \ucref{UC_AcceptRequest}, \ucref{UC_SubmitPrediction}, \ucref{UC_AggregateResult}
-  & \rref{FR_RequestBroadcast}, \rref{FR_PredictionSubmission}, \rref{FR_PredictionValidation}, \rref{FR_PredictionPhaseEnd}, \rref{FR_PredictionAggregation}, \rref{FR_OnChainRecords} \\[0.5em]
+\srref{SR_NoCentralAuthority} & \ucref{UC_AcceptRequest}, \ucref{UC_SubmitPrediction}, \ucref{UC_AggregateResult}, \ucref{UC_RecordGroundTruth}
+  & \rref{FR_RequestBroadcast}, \rref{FR_PredictionSubmission}, \rref{FR_PredictionValidation}, \rref{FR_PredictionPhaseEnd}, \rref{FR_PredictionAggregation}, \rref{FR_OneGroundTruth}, \rref{FR_OnChainRecords} \\[0.5em]
 
 \srref{SR_Transparency} & \ucref{UC_AddFunds}, \ucref{UC_SubmitRequest}, \ucref{UC_ViewHistory}, \ucref{UC_ProviderRegistration}
   & \rref{FR_TransactionAuthorization}, \rref{FR_TransactionPreview}, \rref{FR_TransactionStatus}, \rref{FR_TransactionVerification}, \rref{FR_OnChainRecords}, \ref{SA_NoDuplicateSubmission}, \ref{SA_BalanceCheck}, \ref{SA_OnChainFundsCheck}, \ref{SA_SignedTransactionsOnly}, \ref{SA_TransactionSimulation}, \ref{SA_ChargeEqualsAuthorized} \\[0.5em]
@@ -1601,13 +1759,13 @@ Stakeholder Req & Use Case & Functional Req \\
   & \rref{FR_TaskBrowsing}, \rref{FR_InferenceTaskRegistration}, \rref{FR_InferenceTaskRegistrationStaking}, \rref{FR_ProviderWillingUnregistration}, \rref{FR_AcceptancePeriodStart}, \rref{FR_RequestInputDistribution}, \rref{FR_PredictionPhaseStart}, \rref{FR_PredictionSubmission}, \rref{FR_PredictionValidation}, \rref{FR_PredictionPhaseEnd} \\[0.5em]
 
 \srref{SR_ProviderProfit} & \ucref{UC_DistributeRewards}
-  & \rref{FR_DistributeRewards}, \rref{FR_RewardTransferFailure}--\rref{FR_PendingTransferRetry}, \rref{FR_ProviderDashboard} \\[0.5em]
+  & \rref{FR_DistributeRewards}, \rref{FR_GroundTruthMissingRewards}, \rref{FR_RewardTransferFailure}--\rref{FR_PendingTransferRetry}, \rref{FR_ProviderDashboard} \\[0.5em]
 
-\srref{SR_RewardAccuracy} & \ucref{UC_UpdateReputation}, \ucref{UC_DistributeRewards}
-  & \rref{FR_UpdateProviderReputations}--\rref{FR_DistributeRewards}, \rref{FR_InferenceProviderSlashing}--\rref{FR_ProviderForcedUnregistration}, \ref{SA_RewardValidation}, \ref{SA_ProviderStatusCheck} \\[0.5em]
+\srref{SR_RewardAccuracy} & \ucref{UC_RecordGroundTruth}, \ucref{UC_UpdateReputation}, \ucref{UC_DistributeRewards}, \ucref{UC_UnregisterProvider}
+  & \rref{FR_TaskGroundTruth}, \rref{FR_ProviderWillingUnregistration}, \rref{FR_GroundTruthSourceCheck}, \rref{FR_GroundTruthVerification}, \rref{FR_GroundTruthRelayAuthority}, \rref{FR_OneGroundTruth}, \rref{FR_GroundTruthMissing}, \rref{FR_UpdateProviderReputations}--\rref{FR_DistributeRewards}, \rref{FR_InferenceProviderSlashing}--\rref{FR_ProviderForcedUnregistration}, \ref{SA_RewardValidation}, \ref{SA_ProviderStatusCheck} \\[0.5em]
 
 \srref{SR_AutomaticPayment} & \ucref{UC_DistributeRewards}
-  & \rref{FR_InferenceTaskRegistrationStaking}, \rref{FR_DistributeRewards}, \rref{FR_RewardTransferFailure}--\rref{FR_RequestCompletion}, \rref{FR_OnChainRecords}, \ref{SA_RewardValidation} \\[0.5em]
+  & \rref{FR_InferenceTaskRegistrationStaking}, \rref{FR_DistributeRewards}, \rref{FR_GroundTruthMissingRewards}, \rref{FR_RewardTransferFailure}--\rref{FR_RequestCompletion}, \rref{FR_OnChainRecords}, \ref{SA_RewardValidation} \\[0.5em]
 
 \srref{SR_DataPrivacy} & \ucref{UC_SubmitRequest}, \ucref{UC_AcceptRequest}
   & \rref{FR_RequestInputDistribution}, \rref{FR_InputAccessRestriction}, \rref{FR_InputNotOnChain} \\[0.5em]
@@ -1633,6 +1791,7 @@ Functional Req & Nonfunctional Req \\
 \rref{FR_TransactionAuthorization} & \ref{SA_WalletSigning} \\
 \rref{FR_PublicAccess} & \nfrref{NFR_TwoClickAccess}, \nfrref{NFR_PublicPagesPrivacy}, \nfrref{NFR_Learnability} \\
 \rref{FR_ProtocolCommitPeriod}--\rref{FR_ProtocolRevealPeriod} & \nfrref{NFR_FinalState} \\
+\rref{FR_TaskResolutionDelay}--\rref{FR_ResolutionDelayFloor} & \nfrref{NFR_FinalState} \\
 \rref{FR_TaskBrowsing} & \nfrref{NFR_TwoClickAccess}, \nfrref{NFR_PublicPagesPrivacy} \\
 \rref{FR_InferenceTaskRegistrationStaking} & \nfrref{NFR_FinalState} \\
 \rref{FR_ProviderDashboard} & \nfrref{NFR_TwoClickAccess} \\
@@ -1647,7 +1806,12 @@ Functional Req & Nonfunctional Req \\
 \rref{FR_MinimumPredictions} & \nfrref{NFR_FinalState} \\
 \rref{FR_PredictionAggregation} & \nfrref{NFR_ReputationWeightedAggregate}, \nfrref{NFR_AggregationArithmeticErrors} \\
 \rref{FR_RequestHistory} & \nfrref{NFR_ProgressStatus}, \nfrref{NFR_TwoClickAccess} \\
-\rref{FR_UpdateProviderReputations}, \rref{FR_ReputationRange} & \nfrref{NFR_ReputationWeightedAggregate}, \nfrref{NFR_AggregationArithmeticErrors} \\
+\rref{FR_AwaitingGroundTruth}--\rref{FR_OneGroundTruth} & \nfrref{NFR_FinalState}, \nfrref{NFR_GroundTruthReputationUpdate} \\
+\rref{FR_GroundTruthSourceCheck}, \rref{FR_GroundTruthRelayAuthority} & \nfrref{NFR_RelayKeyProtection}, \ref{SA_TLS} \\
+\rref{FR_GroundTruthResultDelivery} & \nfrref{NFR_ProgressStatus}, \nfrref{NFR_TwoClickAccess} \\
+\rref{FR_GroundTruthMissing}--\rref{FR_GroundTruthMissingRewards} & \nfrref{NFR_FinalState}, \nfrref{NFR_AggregationArithmeticErrors} \\
+\rref{FR_TaskAccuracy} & \nfrref{NFR_TwoClickAccess}, \nfrref{NFR_PublicPagesPrivacy} \\
+\rref{FR_UpdateProviderReputations}, \rref{FR_ReputationRange} & \nfrref{NFR_ReputationWeightedAggregate}, \nfrref{NFR_AggregationArithmeticErrors}, \nfrref{NFR_GroundTruthReputationUpdate}, \nfrref{NFR_AccurateMinority} \\
 \rref{FR_DistributeRewards} & \nfrref{NFR_AggregationArithmeticErrors}, \nfrref{NFR_FinalState} \\
 \rref{FR_RewardTransferFailure}--\rref{FR_RequestCompletion} & \nfrref{NFR_FinalState} \\
 \rref{FR_InferenceProviderSlashing}--\rref{FR_ProviderForcedUnregistration} & \nfrref{NFR_FinalState}, \nfrref{NFR_AggregationArithmeticErrors} \\
@@ -1686,13 +1850,17 @@ referencing.}
 \subsection{On-Chain Execution}
 
 Every inference task, inference request, the provider registry and per-task
-reputations, final aggregation, reputation updates, reward calculation and
-distribution are all executed and / or stored on the public blockchain.
+reputations, final aggregation, recorded ground truth, reputation updates,
+reward calculation and distribution are all executed and / or stored on the
+public blockchain.
 (\rref{FR_RequestSubmission}, \rref{FR_InferenceTaskRegistration},
-\rref{FR_PredictionAggregation}, \rref{FR_UpdateProviderReputations},
+\rref{FR_PredictionAggregation}, \rref{FR_GroundTruthVerification},
+\rref{FR_UpdateProviderReputations},
 \rref{FR_DistributeRewards}, and \rref{FR_OnChainRecords}). The backend is used for encrypted input delivery, transaction handling, validating transactions, user
-notifications and several other important functionalities, but it is not trusted to decide any state changes to the
-marketplace.
+notifications, relaying ground truth from third-party sources, and several other important functionalities, but it is not trusted to decide any state changes to the
+marketplace. The one exception is ground truth: the on-chain program trusts the
+backend's ground truth relay to report each source's value faithfully (see
+\hyperref[sec_RationaleGroundTruthSource]{Third-Party Ground Truth Source}).
 
 This boundary is necessary for decentralization, verifiability and the trustlessness of the system.
 If a backend controlled state changes, it could refuse to aggregate a request, omit a provider's
@@ -1741,7 +1909,7 @@ purposes:
 A provider's stake does not determine the weight of their predictions;
 reputation does (\rref{FR_PredictionAggregation}). This prevents providers from
 gaining influence over results through wealth alone, so influence must be
-earned through a history of predictions that agree with the network.
+earned through a history of predictions that proved close to the ground truth.
 
 The minimum stake must balance two concerns. It must be high enough that
 registering many fake providers is expensive, but low enough that honest new
@@ -1758,8 +1926,8 @@ address, and anyone can create additional wallet addresses at no cost.
 
 This makes reputation resets possible even when the same-wallet registration
 history is retained: a provider can register a new wallet and receive the
-baseline reputation specified in UC6. A provider can also finish any active
-requests, voluntarily unregister, and re-register after their reputation has
+baseline reputation specified in \ucref{UC_ProviderRegistration}. A provider can also wait until every request they accepted is
+resolved, voluntarily unregister, and re-register after their reputation has
 decreased. Valid but poor predictions can decrease reputation without
 triggering stake slashing under \rref{FR_SlashInvalidPrediction} or
 \rref{FR_SlashNoCommit} and \rref{FR_SlashNoReveal}; the provider can reuse any returned stake for a new
@@ -1791,7 +1959,7 @@ Holding the reward indefinitely would keep tokens in escrow forever and break
 provider can retry until the pending transfer deadline, and any reward still
 unclaimed is then burned (\rref{FR_RewardTransferFailure}--\rref{FR_RequestCompletion}).
 This gives every request a fixed final deadline that is known when the request
-is submitted: the acceptance-period expiry, plus COMMIT\_PERIOD and REVEAL\_PERIOD, plus
+is submitted: the request's resolution time, plus GROUND\_TRUTH\_WAIT\_PERIOD, plus
 PENDING\_TRANSFER\_PERIOD.
 
 The requester still receives the final result during Pending Transfer, since a
@@ -1801,6 +1969,126 @@ whether tokens remain in escrow. The unclaimed reward is burned rather than
 refunded, because the requester has already received the service they paid for,
 and rather than redistributed, because that would change other providers'
 rewards after they were paid.
+
+\subsection{Reputation Based on Ground Truth} \label{sec_RationaleGroundTruth}
+
+Earlier versions of DAIIM updated a provider's reputation by comparing their
+prediction with the final aggregated result. This rewarded agreement with the
+other providers rather than accuracy. When most providers shared the same
+error, such as a biased model or a faulty data source, the majority gained
+reputation and the accurate minority lost it, so the aggregate became less
+accurate over time. In the proof-of-concept reputation study, when four of
+seven providers used the same biased model, the biased providers gained all of
+the reputation weight. The old rule also penalized providers like the
+hydrology researcher in Persona~3, whose models are most valuable when they
+disagree with standard models.
+
+DAIIM now updates reputation by comparing each prediction with the ground truth
+(\rref{FR_UpdateProviderReputations}), which measures accuracy directly. A
+provider who is closer to the ground truth than the other providers gains
+reputation even if no other provider agrees with them. This change has three
+costs:
+
+\begin{itemize}
+\item \textbf{Scope.} DAIIM only supports tasks whose ground truth becomes
+  available from a third-party source after the prediction is made, such as
+  weather or stock price forecasts.
+\item \textbf{Delay.} Reputation updates and rewards wait until the ground
+  truth is available, which may be days or weeks after the requester receives
+  the result. Providers are paid later, and a provider whose model becomes less
+  accurate keeps its earlier reputation, and its influence over results, until
+  its recent requests are resolved.
+\item \textbf{Trust.} Reputations and rewards are only as accurate as the
+  ground truth source and the ground truth relay that reports it (see \hyperref[sec_RationaleGroundTruthSource]{Third-Party
+  Ground Truth Source}).
+\end{itemize}
+
+The requester still receives the aggregated result when the reveal phase ends,
+without waiting for the ground truth, because a forecast is only useful before
+the outcome is known. That result is weighted by reputations earned on earlier
+requests that have already been resolved.
+
+Each task's resolution delay must be longer than its acceptance period plus the
+commit and reveal periods (\rref{FR_ResolutionDelayFloor}). If the ground truth
+could be known before the commit phase ended, a provider could simply submit
+it. If it could be known before the reveal phase ended, a provider whose
+committed prediction turned out to be poor could choose not to reveal it,
+accepting the non-reveal penalty instead of a loss of reputation.
+
+The reputation change compares each prediction's error with the
+reputation-weighted root-mean-square error of all included predictions
+(\nameref{App_ConfidenceBasedReputationUpdate}), rather than with a fixed
+tolerance. This makes the update independent of the task's units and scale, so
+the same rule works for river levels in metres and stock prices in dollars
+without choosing a tolerance for each task. Its drawback is that reputation
+reflects accuracy relative to the other providers on the same request: if
+every provider is equally inaccurate, no reputation changes.
+
+Stake reservations are released when the aggregated result is stored
+(\rref{FR_StakeReservationRelease}) rather than when the request is completed.
+Reservations only back the cancellation compensation in
+\rref{FR_CancellationCompensation}, which cannot occur after aggregation, and
+holding them until the ground truth arrives would limit how many requests a
+provider could accept.
+
+Providers cannot voluntarily unregister from a task while a request they
+accepted is unresolved (\rref{FR_ProviderWillingUnregistration}). Otherwise, a
+provider who could see that their predictions were poor, for example by
+checking the weather themselves, could unregister and recover their full stake
+before the reputation loss was applied.
+
+If no ground truth is recorded by the ground truth deadline, reputations are
+left unchanged, because there is no evidence about which providers were
+accurate. The reward is still paid to the providers whose predictions were
+used, in proportion to their aggregation weights
+(\rref{FR_GroundTruthMissingRewards}), because the requester has already
+received the result and the providers did the work. The deadline also keeps
+every request's final deadline fixed and known when the request is submitted
+(\nfrref{NFR_FinalState}).
+
+\subsection{Third-Party Ground Truth Source} \label{sec_RationaleGroundTruthSource}
+
+DAIIM does not observe outcomes itself. It relies on a third party, such as a
+weather service or a market data provider, to report the ground truth. This
+document does not name a specific source. The right source depends on each
+task's domain, and on which sources offer an interface that the ground truth
+relay can authenticate; both will be decided during design and implementation. Each task
+definition identifies its source (\rref{FR_TaskGroundTruth}), so requesters and
+providers know in advance what predictions will be compared against. Providers
+can see a task's source before registering (\rref{FR_TaskBrowsing}) and can
+choose not to participate in tasks whose source they do not trust.
+
+The DAIIM team operates a ground truth relay in the off-chain backend. The
+relay obtains each value from the task's source, confirms that it came from
+that source (\rref{FR_GroundTruthSourceCheck}), and submits it to the on-chain
+program. The on-chain program records a value only if the authorized relay
+submitted it (\rref{FR_GroundTruthVerification},
+\rref{FR_GroundTruthRelayAuthority}), so providers and other users cannot
+submit false values. Checking the source off-chain lets DAIIM use any source
+with an authenticated interface, such as a public web API, instead of only
+sources that sign their data or publish it on the blockchain. Few sources do
+either, and supporting each one on-chain would need source-specific code in
+the on-chain program.
+
+This is a deliberate exception to the boundary described in On-Chain
+Execution: the backend is trusted to report ground truth faithfully. A faulty
+or compromised relay could submit a wrong value, which would produce incorrect
+reputation updates and rewards for every request that uses it. Four
+requirements limit this risk. A recorded ground truth value is public and
+cannot be changed (\rref{FR_OnChainRecords}, \rref{FR_OneGroundTruth}), so an
+incorrect value can be detected by comparing it with the source. The relay
+cannot submit a value before the request's resolution time or after its ground
+truth deadline (\rref{FR_GroundTruthVerification}). Only the DAIIM team can
+change which relay is authorized (\rref{FR_GroundTruthRelayAuthority}), and the
+relay's credential is protected (\nfrref{NFR_RelayKeyProtection}).
+
+DAIIM must also trust the ground truth source itself: if the source publishes
+an incorrect value, the relay will report it faithfully. Verifying values from
+the source directly in the on-chain program would remove the need to trust the
+relay, and taking ground truth from several independent sources, or allowing
+disputes before reputations are updated, would reduce the risk of an incorrect
+source. These are recorded as possible future changes in
+\lcref{LC_groundTruthSource}.
 
 \subsection{Protocol-Wide Commit and Reveal Periods}
 
@@ -1833,7 +2121,10 @@ providers to each request.
 
 Commit-reveal limits copying based on publicly visible submissions. It does not prevent off-protocol collusion, such as providers sharing predictions privately. The Hazard Analysis (H4.3) identified collusion as a risk: a coordinated group
 of providers could submit similar inaccurate predictions to skew the aggregated
-result, reputations, and rewards. Inviting only a random subset of providers to
+result. Because reputation is updated against the ground truth
+(\rref{FR_UpdateProviderReputations}), such a group loses reputation on every
+request it skews, even when it forms a majority, but it can still affect
+results until enough of those requests have been resolved. Inviting only a random subset of providers to
 each request would reduce this risk, because colluders could not know in advance
 which of them would be invited to the same request. Their combined weight in the
 aggregate would also vary from request to request instead of being fixed. This
@@ -1848,7 +2139,8 @@ mitigation is not part of the current scope, for three reasons:
   minimum-provider rules would need to be reworked.
 \item With broadcast to all providers, a colluding group must make up a large
   share of the providers on a task to have much influence. Reputation-weighted
-  aggregation (\rref{FR_PredictionAggregation}) and staking already make this
+  aggregation (\rref{FR_PredictionAggregation}), ground-truth-based reputation
+  updates (\rref{FR_UpdateProviderReputations}), and staking already make this
   costly.
 \end{itemize}
 
@@ -1863,6 +2155,7 @@ change in \lcref{LC_randomInvitations}.
 \item[LC\refstepcounter{lcnum}\thelcnum\label{LC_inferenceModels}:] The set of supported AI inference models may expand beyond the regression model used in the initial proof of concept. The inference processing and aggregation components may need to be adapted to support additional model types.
 \item[LC\refstepcounter{lcnum}\thelcnum\label{LC_providerParticipation}:] The number and behaviour of participating inference providers may change over time as providers join or leave the marketplace. The system's aggregation, reputation, and reward mechanisms may need to accommodate different levels of provider participation.
 \item[LC\refstepcounter{lcnum}\thelcnum\label{LC_aggregation}:] The prediction aggregation, reputation, and reward mechanisms may be refined as the proof of concept is evaluated. These changes may be required to improve prediction reliability and address issues such as inaccurate predictions, malicious providers, or collusion.
+\item[LC\refstepcounter{lcnum}\thelcnum\label{LC_groundTruthSource}:] The way ground truth is obtained and verified may change once specific ground truth sources are chosen. For example, the on-chain program may verify values from a source directly, such as by checking the source's signature or reading its on-chain data feed, so that the ground truth relay no longer needs to be trusted. Ground truth may also be taken from several independent sources and combined, or a dispute period may be added before reputations are updated (see \hyperref[sec_RationaleGroundTruthSource]{Third-Party Ground Truth Source}). This would change \rref{FR_TaskGroundTruth}, \rref{FR_GroundTruthRetrieval}, \rref{FR_GroundTruthSourceCheck}, \rref{FR_GroundTruthVerification}, and \rref{FR_GroundTruthRelayAuthority}.
 \item[LC\refstepcounter{lcnum}\thelcnum\label{LC_randomInvitations}:] Inference requests may in the future be sent to a randomly selected subset of registered providers instead of to every registered provider, to make premeditated collusion harder (see \hyperref[sec_RationaleBroadcast]{Request Broadcast and Collusion}). This would replace the broadcast and eligibility rules in \rref{FR_RequestBroadcast} and \rref{FR_AcceptancePeriodStart}.
 \item[LC\refstepcounter{lcnum}\thelcnum\label{LC_userRequirements}:] User requirements for the marketplace interface and the presentation of inference results may evolve as the system is tested. The interface may need to be updated to improve usability and make prediction quality information easier to understand.
 \end{itemize}
@@ -1891,7 +2184,9 @@ at the end of the reveal phase are included. This reputation snapshot is
 taken before any reputation updates for that inference request. Each included
 prediction's weight is its provider's reputation score divided by the sum of
 the included providers' reputation scores. The weights are positive and sum
-to 1. \rref{FR_MinimumPredictions} requires at least the task's minimum number of included predictions
+to 1. They are stored with the request and reused when the request's
+reputation updates are calculated
+(\nameref{App_ConfidenceBasedReputationUpdate}). \rref{FR_MinimumPredictions} requires at least the task's minimum number of included predictions
 before aggregation begins.
 
 \begin{verbatim}
@@ -1923,32 +2218,62 @@ result is the prediction where the running total first goes above 0.5. If the
 running total was exactly 0.5 just before that prediction, use the average of
 that prediction and the preceding prediction instead.
 
-\subsubsection{Confidence-Based Reputation Update Algorithm}
+\subsubsection{Ground-Truth Reputation Update Algorithm}
 \label{App_ConfidenceBasedReputationUpdate}
 
-The reputation snapshot used by this algorithm is the score of each included
-provider at the end of the reveal phase, before any reputation updates for the
-request. The final aggregated prediction $F$ is the weighted median used as
-the center of the reputation-weighted variance $\sigma^2$ of the included
-predictions. If $\sigma^2=0$, every included prediction equals $F$; in this case each provider's
-reputation change is defined to be zero to avoid division by zero.
+This algorithm runs when the ground truth $G$ for an inference request is
+recorded (\rref{FR_UpdateProviderReputations}). Its inputs are the predictions
+included in the request's final aggregated result and their aggregation weights
+from \rref{FR_PredictionAggregation}. The weighted error $\sigma$ is the
+reputation-weighted root-mean-square difference between the included
+predictions and $G$. A provider whose prediction is closer to $G$ than $\sigma$
+gains reputation, and a provider whose prediction is further from $G$ than
+$\sigma$ loses reputation. The largest possible gain is $K$, where $K$ is
+REPUTATION\_ADJUSTMENT\_FACTOR (Appendix~C). If $\sigma^2=0$, every included
+prediction equals $G$ exactly; in this case each provider receives the largest
+possible gain, $K$, which also avoids division by zero.
+
+Each change is applied to the provider's reputation score at the time of the
+update, rather than to the score used as its aggregation weight, because other
+requests for the task may have been resolved since this request's reveal phase
+ended. Providers who are no longer registered for the task are skipped in step
+6, but their predictions are still used to calculate $\sigma$.
 
 \begin{alltt}
-Algorithm ConfidenceBasedReputationUpdate
-Input:  Predictions p[1..n] from providers with corresponding
-        non-zero reputations r[1..n], and final aggregated prediction F
-Output: Updated reputations for all included providers
+Algorithm GroundTruthReputationUpdate
+Input:  Predictions p[1..n] included in the final aggregated result,
+        their aggregation weights w[1..n], where each w[i] > 0 and
+        sum(w[i]) = 1, the providers' current reputations c[1..n],
+        the ground truth G, and K = REPUTATION\_ADJUSTMENT\_FACTOR
+Output: Reputation changes delta[1..n], and updated reputations for
+        the included providers still registered for the task
 
-1.  For each provider i, calculate d[i] <- abs(F - p[i]).
-2.  Calculate \ensuremath{\sigma^2} <- sum(r[i] * (p[i] - F)^2) / sum(r[i]).
-3.  If \ensuremath{\sigma^2} = 0, set delta[i] <- 0 for every provider and go to step 6.
+1.  For each provider i, calculate d[i] <- abs(G - p[i]).
+2.  Calculate \ensuremath{\sigma^2} <- sum(w[i] * d[i]^2).
+3.  If \ensuremath{\sigma^2} = 0, set delta[i] <- K for every provider and go to step 6.
 4.  Calculate \ensuremath{\sigma} <- sqrt(\ensuremath{\sigma^2}).
-5.  For each provider i, calculate delta[i] <- REPUTATION\_ADJUSTMENT\_FACTOR * (1 - d[i] / \ensuremath{\sigma}).
-6.  For each provider i, set r\_new[i] <- min(100, max(0, r[i] + delta[i])).
+5.  For each provider i, calculate delta[i] <- K * (1 - d[i] / \ensuremath{\sigma}).
+6.  For each provider i still registered for the task,
+        set c\_new[i] <- min(100, max(0, c[i] + delta[i])).
 \end{alltt}
 
 The existing reputation range requirement in \rref{FR_ReputationRange} applies
-to the resulting reputation scores.
+to the resulting reputation scores. The reputation change delta[i] from step 3
+or 5, before the range limit in step 6, determines whether the provider is
+eligible for a reward under \rref{FR_DistributeRewards}.
+
+\paragraph{Worked example.} Three providers with reputations 30, 10, and 10
+predict 49, 51, and 54, no other request for the task is resolved before this
+one, and REPUTATION\_ADJUSTMENT\_FACTOR is 1.0. Their aggregation weights are
+0.6, 0.2, and 0.2, so the weighted median, and the result given to the
+requester, is 49. The ground truth is later reported as $G = 50$. Then
+$d = (1, 1, 4)$, $\sigma^2 = 0.6(1) + 0.2(1) + 0.2(16) = 4$, and $\sigma = 2$.
+The reputation changes are $1 - 1/2 = 0.5$, $0.5$, and $1 - 4/2 = -1$, so the
+updated reputations are 30.5, 10.5, and 9. The second provider disagreed with
+the aggregated result but was as close to the ground truth as the first, so
+both gain the same amount. Under \rref{FR_DistributeRewards}, the first two
+providers share the reward in the ratio $30.5 : 10.5$, and the third provider
+receives no reward.
 
 \subsection{Appendix B: Development Plan}
 
@@ -1980,11 +2305,11 @@ Complete the off-chain simulation of regression rounds with honest, learning, ma
 \hline
 Design Review and Tuning & Review the simulation results with the supervisor. Revise the aggregation, reputation, and incentive design, or the scope, as set out in the Development Plan's failure response, and set the protocol constants. & Design Document Revision~0 & Dec.~2 \\
 \hline
-Core On-Chain Program & Implement the on-chain logic in Rust with the Anchor framework and use a local validator for testing. The program covers implemented on-chain include task creation, provider registration and staking, requests with escrowed payment, commit-reveal, aggregation, reputation updates, and reward payout. & Module Implementation & Jan.~18 \\
+Core On-Chain Program & Implement the on-chain logic in Rust with the Anchor framework and use a local validator for testing. The program covers implemented on-chain include task creation, provider registration and staking, requests with escrowed payment, commit-reveal, aggregation, recording ground truth submitted by the authorized relay, ground-truth-based reputation updates, and reward payout. & Module Implementation & Jan.~18 \\
 \hline
-Request Lifecycle and Penalties & Add the acceptance, commit, and reveal periods, request cancellation with refunds, stake reservation, slashing, automatic unregistration, and on-chain checks on funds and reward totals. & Revision~0 Demonstration & Feb.~1 \\
+Request Lifecycle and Penalties & Add the acceptance, commit, and reveal periods, resolution times and the ground truth deadline, request cancellation with refunds, stake reservation, slashing, automatic unregistration, and on-chain checks on funds and reward totals. & Revision~0 Demonstration & Feb.~1 \\
 \hline
-Off-Chain Backend & Build the Node.js backend and off-chain database. Implements request broadcasting, encrypted input storage with access restriction and deletion, and transaction status tracking. Add the fault-injection test build used in system testing. & Revision~0 Demonstration & Feb.~1 \\
+Off-Chain Backend & Build the Node.js backend and off-chain database. Implements request broadcasting, encrypted input storage with access restriction and deletion, transaction status tracking, and the ground truth relay, which obtains ground truth from a third-party source chosen for the demonstration task once each request's resolution time passes, confirms that it came from that source, and submits it with the relay's authorized credential. Add the fault-injection test build used in system testing. & Revision~0 Demonstration & Feb.~1 \\
 \hline
 Web Application and Wallet Integration & Build the React frontend from the walkthrough findings: sign-in with a Web3 wallet or an embedded wallet, task/provider browsing, task definition, request submission, and transaction status. Deploy the programs to Devnet. & Revision~0 Demonstration & Feb.~1 \\
 \hline
@@ -2036,7 +2361,8 @@ Their values are defined in this section for easy maintenance.}
 \item REPEAT\_OFFENSE\_COUNT: the number of slashing offences that causes a provider to be unregistered (\rref{FR_SlashRepeatedOffenses}). To be determined.
 \item COMMIT\_PERIOD: the protocol-wide maximum time for accepted providers to submit commitments after the acceptance period ends (\rref{FR_ProtocolCommitPeriod}). To be determined.
 \item REVEAL\_PERIOD: the protocol-wide maximum time for committed providers to reveal after the commit phase ends (\rref{FR_ProtocolRevealPeriod}). To be determined.
-\item PENDING\_TRANSFER\_PERIOD: the time after the end of a request's reveal phase during which unresolved reward transfers can be retried before the held reward is burned (\rref{FR_PendingTransferDeadline}). To be determined.
+\item PENDING\_TRANSFER\_PERIOD: the time after a request's rewards are distributed during which unresolved reward transfers can be retried before the held reward is burned (\rref{FR_PendingTransferDeadline}). To be determined.
+\item GROUND\_TRUTH\_WAIT\_PERIOD: the protocol-wide time after a request's resolution time during which the system accepts the request's ground truth, before recording it as unavailable (\rref{FR_GroundTruthMissing}). To be determined.
 \item REPEAT\_OFFENSE\_WINDOW: the number of most recent accepted inference requests over which slashing offences are counted (\rref{FR_SlashRepeatedOffenses}). To be determined.
 \end{itemize}
 

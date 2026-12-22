@@ -43,6 +43,7 @@ urlcolor=cyan          % color of external links
 \newcommand{\mref}[1]{M\ref{#1}}
 \newcommand{\rref}[1]{FR\ref{#1}}
 \newcommand{\nfrref}[1]{NFR\ref{#1}}
+\newcommand{\lcref}[1]{LC\ref{#1}}
 \let\unbreakabletexttt\texttt
 \renewcommand{\texttt}[1]{\unbreakabletexttt{\seqsplit{#1}}}
 
@@ -67,6 +68,7 @@ November 17 & 1.0 & Added several MIS modules\\
 November 18 & 1.1 & Expanded module specifications, notation, and appendices\\
 November 18 & 1.2 & Added the module decomposition from MG document\\
 November 18 & 1.2 & Removed unused template content\\
+December 20 & 1.3 & Updated for reputation based on third-party ground truth: added the MIS of the Ground Truth Verifier and Ground Truth Relay, and updated the Provider Registry, Marketplace Action Preflight, Request Lifecycle, Prediction Aggregator, Rewards Calculator, Reputation Handler, Chain Observer, Request Listener, Requester Interface, and Provider Interface. The Ground Truth Relay confirms that each value came from the task's source, and the Ground Truth Verifier accepts ground truth only from the authorized relay\\
 \bottomrule
 \end{tabularx}
 
@@ -92,9 +94,14 @@ inference requests, and receive a result that combines the predictions of
 multiple independent providers. DAIIM is made up of four main parts. The
 on-chain program records tasks and provider registrations, and enforces the
 rules for each request, including acceptance, commitments and reveals,
-aggregation, stakes, penalties, reputation, and rewards. The off-chain
-application manages user profiles and wallets, prepares transactions, stores
-and protects request input data, and reads information from the blockchain.
+aggregation, recording the request's ground truth, stakes, penalties,
+reputation, and rewards. Provider reputation is updated by comparing each
+prediction with the ground truth, which a third-party source reports after the
+request's resolution time. The off-chain application manages user profiles and
+wallets, prepares transactions, stores and protects request input data, reads
+information from the blockchain, obtains ground truth from third-party
+sources, confirms that it came from them, and submits it to the on-chain
+program.
 The provider SDK allows providers to take part in requests using their own
 models, and the web frontend allows requesters and providers to interact with
 the marketplace.
@@ -163,9 +170,11 @@ TransactionId & the identifier used to look up a transaction on the
   blockchain\\
 Timestamp, Duration & a point in time, and a length of time\\
 TaskDefinition & a task's name, problem description, category, input schema,
-  output schema, minimum and maximum number of providers, and acceptance
-  period length (\rref{FR_InferenceTaskDefinition},
-  \rref{FR_TaskMinimumProviders}, \rref{FR_TaskAcceptancePeriod})\\
+  output schema, minimum and maximum number of providers, acceptance
+  period length, ground truth source and description, and resolution delay
+  (\rref{FR_InferenceTaskDefinition},
+  \rref{FR_TaskMinimumProviders}, \rref{FR_TaskAcceptancePeriod},
+  \rref{FR_TaskGroundTruth}, \rref{FR_TaskResolutionDelay})\\
 Category, EvaluationMetric & names identifying a task's inference category
   and optional evaluation metric; both are String\\
 URL & a String identifying a network endpoint\\
@@ -204,12 +213,14 @@ Behaviour-Hiding & \mref{mRegistry}: Provider Registry \\
 & \mref{mParticipation}: Participation Client \\
 \midrule
 Software Decision & \mref{mToken}: Token Manager \\
+& \mref{mGroundTruthVerifier}: Ground Truth Verifier \\
 & \mref{mUserInfo}: User Information \\
 & \mref{mChain}: Chain Observer \\
 & \mref{mTransaction}: Transaction Manager \\
 & \mref{mProviderSetup}: Provider Setup \\
 & \mref{mListener}: Request Listener \\
 & \mref{mModel}: Model (provided externally) \\
+& \mref{mGroundTruthRelay}: Ground Truth Relay \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -233,6 +244,9 @@ provider entries registered for each task. Implemented in the on-chain program.
   \texttt{TransferFailedError}.
 \end{itemize}
 
+It also uses the \texttt{COMMIT\_PERIOD} and \texttt{REVEAL\_PERIOD} constants
+of the Request Lifecycle (\mref{mLifecycle}).
+
 The routine names above are the interface this MIS assumes from the other
 modules.
 
@@ -255,16 +269,26 @@ modules.
 \item \texttt{Schema}: a list of named fields, each with a type. The input
   schema lists the values a requester supplies. The output schema describes one
   prediction, which for a regression task is a single real number.
+\item \texttt{GroundTruthSource}: identifies a third-party source and the
+  series of observed values it reports for a task, such as one weather
+  station's daily rainfall (\rref{FR_TaskGroundTruth}). The on-chain program
+  stores it but does not interpret it. Only the Ground Truth Relay
+  (\mref{mGroundTruthRelay}) uses it to contact the source.
 \item \texttt{TaskDefinition} = (\texttt{name}, \texttt{description}: String,
   \texttt{category}: Category, \texttt{metric}: EvaluationMetric $\cup$
   \{$\bot$\}, \texttt{inputSchema}, \texttt{outputSchema}: Schema,
   \texttt{trainingData}: String $\cup$ \{$\bot$\}, \texttt{minProviders},
   \texttt{maxProviders}: $\mathbb{N}$, \texttt{acceptancePeriod}: Duration,
   \texttt{minimumStake}: $\mathbb{N}$, \texttt{baselineReputation},
-  \texttt{exitThreshold}: $\mathbb{R}$) (\rref{FR_InferenceTaskDefinition},
-  \rref{FR_TaskMinimumProviders}, \rref{FR_TaskAcceptancePeriod})
+  \texttt{exitThreshold}: $\mathbb{R}$, \texttt{groundTruthDescription}:
+  String, \texttt{groundTruthSource}: GroundTruthSource,
+  \texttt{resolutionDelay}: Duration) (\rref{FR_InferenceTaskDefinition},
+  \rref{FR_TaskMinimumProviders}, \rref{FR_TaskAcceptancePeriod},
+  \rref{FR_TaskGroundTruth}, \rref{FR_TaskResolutionDelay}). The
+  ground truth description says, in words, which observed value the task's
+  predictions are compared against.
 \item \texttt{TaskParameters} = (\texttt{minProviders}, \texttt{maxProviders}:
-  $\mathbb{N}$, \texttt{acceptancePeriod}: Duration)
+  $\mathbb{N}$, \texttt{acceptancePeriod}, \texttt{resolutionDelay}: Duration)
 \item \texttt{ExitMode} = \{None, Return, Burn\}
 \item \texttt{ProviderEntry} = (\texttt{registered}: $\mathbb{B}$,
   \texttt{reputation}: $\mathbb{R}$, \texttt{stake}, \texttt{reserved}:
@@ -356,6 +380,9 @@ For every task $t$ and entry $e$ = \texttt{entries[$t$, $a$]}:
   \texttt{MINIMUM\_TASK\_PROVIDERS\_FLOOR}$ and
   $\texttt{tasks}[t].\texttt{maxProviders} \ge
   \texttt{tasks}[t].\texttt{minProviders}$
+\item $\texttt{tasks}[t].\texttt{resolutionDelay} >
+  \texttt{tasks}[t].\texttt{acceptancePeriod} + \texttt{COMMIT\_PERIOD} +
+  \texttt{REVEAL\_PERIOD}$ (\rref{FR_ResolutionDelayFloor})
 \item $0 \le e.\texttt{reputation} \le 100$ (\rref{FR_ReputationRange})
 \end{itemize}
 The rest of the invariant is to be filled in later.
@@ -372,16 +399,19 @@ None
   registered providers.
 \item output: \textit{out} := the new task's \texttt{TaskId}
 \item exception: \textit{exc} := (\texttt{d.minProviders} $<$
-  \texttt{MINIMUM\_TASK\_PROVIDERS\_FLOOR} or \texttt{d.maxProviders} $<$
-  \texttt{d.minProviders} $\Rightarrow$ InvalidTaskSettingsError)
-  (\rref{FR_MinimumProvidersFloor})
+  \texttt{MINIMUM\_TASK\_PROVIDERS\_FLOOR}, or \texttt{d.maxProviders} $<$
+  \texttt{d.minProviders}, or \texttt{d.resolutionDelay} $\le$
+  \texttt{d.acceptancePeriod} + \texttt{COMMIT\_PERIOD} +
+  \texttt{REVEAL\_PERIOD} $\Rightarrow$ InvalidTaskSettingsError)
+  (\rref{FR_MinimumProvidersFloor}, \rref{FR_ResolutionDelayFloor})
 \end{itemize}
 
 \noindent \texttt{getTask}($t$), \texttt{getTaskParameters}($t$):
 \begin{itemize}
 \item output: \textit{out} := \texttt{tasks[$t$]}; the
-  \texttt{minProviders} and \texttt{maxProviders} of \texttt{tasks[$t$]}. How
-  the acceptance period is set is to be filled in later.
+  \texttt{minProviders}, \texttt{maxProviders}, and \texttt{resolutionDelay}
+  of \texttt{tasks[$t$]}. How the acceptance
+  period is set is to be filled in later.
 \item exception: \textit{exc} := (\texttt{tasks[$t$]} does not exist
   $\Rightarrow$ UnknownTaskError)
 \end{itemize}
@@ -403,9 +433,11 @@ None
 \item To be filled in later.
 \item exception: \textit{exc} := ($t$ does not exist $\Rightarrow$
   UnknownTaskError $\mid$ $a$ is not registered $\Rightarrow$
-  NotRegisteredError $\mid$ $a$ has an active accepted request $\Rightarrow$
-  ActiveRequestsError $\mid$ a required token transfer fails $\Rightarrow$
-  TransferFailedError)
+  NotRegisteredError $\mid$ $a$ accepted a request for $t$ that has not yet
+  been resolved, cancelled, or failed, including a request awaiting its
+  ground truth $\Rightarrow$ ActiveRequestsError
+  (\rref{FR_ProviderWillingUnregistration}) $\mid$ a required token transfer
+  fails $\Rightarrow$ TransferFailedError)
 \end{itemize}
 
 \noindent \texttt{unregisterProvider}($t$, $a$, burn):
@@ -487,8 +519,9 @@ the on-chain program enforces the same rules when the transaction executes
 \subsection{Uses}
 
 This module reads the blockchain through its environment variable
-\texttt{BlockchainNetwork}. It uses the \texttt{MINIMUM\_REQUEST\_PAYMENT}
-constant of Request Lifecycle (\mref{mLifecycle}) and the
+\texttt{BlockchainNetwork}. It uses the \texttt{MINIMUM\_REQUEST\_PAYMENT},
+\texttt{COMMIT\_PERIOD}, and \texttt{REVEAL\_PERIOD} constants of Request
+Lifecycle (\mref{mLifecycle}) and the
 \texttt{TaskDefinition} type and \texttt{MINIMUM\_TASK\_PROVIDERS\_FLOOR}
 and \texttt{MINIMUM\_PROVIDER\_STAKE} constants of Provider Registry
 (\mref{mRegistry}). It uses no other module's access programs.
@@ -567,13 +600,22 @@ To be filled in later.
     is blank; the output unit is blank; the input schema is empty or two inputs
     share a name; \texttt{d.minProviders} is not a whole number $\ge$
     \texttt{MINIMUM\_TASK\_PROVIDERS\_FLOOR} (\rref{FR_MinimumProvidersFloor});
-    \texttt{d.maxProviders} is not a whole number $\ge$ \texttt{d.minProviders}
+    \texttt{d.maxProviders} is not a whole number $\ge$ \texttt{d.minProviders};
+    \texttt{d.groundTruthDescription} is blank or \texttt{d.groundTruthSource}
+    is not given (\rref{FR_TaskGroundTruth}); \texttt{d.resolutionDelay} is
+    not longer than \texttt{d.acceptancePeriod} + \texttt{COMMIT\_PERIOD} +
+    \texttt{REVEAL\_PERIOD}, in which case the description states the
+    shortest allowed resolution delay (\rref{FR_ResolutionDelayFloor})
+  \item \texttt{UnregisterProvider($t$)}: HasActiveRequests if the actor
+    accepted a request for $t$ that has not been resolved, cancelled, or
+    failed; the description gives the latest ground truth deadline among
+    those requests (\rref{FR_ProviderWillingUnregistration})
   \item \texttt{CreateRequest($t$, payment)}: AmountTooLow if payment is not
     more than the task's minimum payment; otherwise NotEnoughFunds if payment is
     more than the actor's available funds (\rref{FR_RequestPayment},
     \ref{SA_BalanceCheck})
-  \item \texttt{RegisterProvider}, \texttt{UnregisterProvider},
-    \texttt{AcceptRequest}, and \texttt{RetryReward}: to be filled in later
+  \item \texttt{RegisterProvider}, \texttt{AcceptRequest}, and
+    \texttt{RetryReward}: to be filled in later
   \end{itemize}
   Each issue's description states the rule that failed with the values
   involved (for example, ``This request costs \$5.00, but you have \$3.20
@@ -618,7 +660,8 @@ on-chain program.
 \begin{itemize}
 \item \textbf{Provider Registry (\mref{mRegistry}):} task parameters
   (\texttt{getTaskParameters}, a record with \texttt{minProviders},
-  \texttt{maxProviders}, and \texttt{acceptancePeriod}); provider status
+  \texttt{maxProviders}, \texttt{acceptancePeriod}, and
+  \texttt{resolutionDelay}); provider status
   (\texttt{isRegistered}, \texttt{isValidOutput}); reputation
   (\texttt{getReputation}, \texttt{setReputation}); stake (\texttt{getStake},
   \texttt{getReservedStake}, \texttt{reserveStake}, \texttt{releaseStake},
@@ -626,11 +669,15 @@ on-chain program.
   (\texttt{getSlashHistory}, \texttt{recordParticipation}); and the constant
   \texttt{MINIMUM\_PROVIDER\_STAKE}.
 \item \textbf{Prediction Aggregator (\mref{mAggregator}):}
-  \texttt{weightedMedian}, \texttt{resultSpread}, and \texttt{AggregationError}.
+  \texttt{weightedMedian}, \texttt{aggregationWeights}, \texttt{resultSpread},
+  and \texttt{AggregationError}.
 \item \textbf{Reputation Handler (\mref{mReputation}):}
   \texttt{updateReputations}.
 \item \textbf{Rewards Calculator (\mref{mRewards}):}
-  \texttt{calculateRewards}.
+  \texttt{calculateRewards} and \texttt{calculateFallbackRewards}.
+\item \textbf{Ground Truth Verifier (\mref{mGroundTruthVerifier}):}
+  \texttt{verifyGroundTruth}, the type \texttt{GroundTruthReport}, and
+  \texttt{UnauthorizedRelayError}.
 \item \textbf{Penalty Enforcer (\mref{mPenalty}):} \texttt{penaltyFor} and the
   types \texttt{PenaltyDecision} and \texttt{ParticipationOutcome}.
 \item \textbf{Token Manager (\mref{mToken}):} \texttt{transfer}, the endpoints
@@ -647,8 +694,11 @@ modules.
 \begin{itemize}
 \item \texttt{COMMIT\_PERIOD}, \texttt{REVEAL\_PERIOD},
   \texttt{PENDING\_TRANSFER\_PERIOD}: Duration -- the length of the commit
-  phase, the reveal phase, and the period in which unresolved reward transfers
-  can be retried
+  phase, the reveal phase, and the period after a request's rewards are
+  distributed in which unresolved reward transfers can be retried
+\item \texttt{GROUND\_TRUTH\_WAIT\_PERIOD}: Duration -- how long after a
+  request's resolution time its ground truth can still be recorded
+  (\rref{FR_GroundTruthMissing})
 \item \texttt{MINIMUM\_REQUEST\_PAYMENT}: $\mathbb{N}$ -- a request's payment
   must exceed this amount
 \end{itemize}
@@ -656,7 +706,12 @@ modules.
 \subsubsection{Exported Types}
 \begin{itemize}
 \item \texttt{RequestStatus} = \{Acceptance, Commit, Reveal, Finalization,
-  PendingTransfer, Completed, Failed, Cancelled\}
+  AwaitingGroundTruth, Resolution, PendingTransfer, Completed, Failed,
+  Cancelled\}. Finalization means the reveal phase has ended and the
+  predictions are waiting to be aggregated. Resolution means the ground truth
+  has been recorded, or recorded as unavailable, and the reputation updates and
+  rewards are waiting to be applied.
+\item \texttt{GroundTruthStatus} = \{Pending, Recorded, Unavailable\}
 \item \texttt{Hash}: fixed-length byte string; \texttt{Salt}: byte string
 \end{itemize}
 
@@ -691,6 +746,12 @@ modules.
 \seqsplit{advancePhase} & RequestId & - & \seqsplit{UnknownRequestError},
   \seqsplit{ArithmeticOverflowError} \\
 \hline
+\seqsplit{recordGroundTruth} & RequestId, \seqsplit{GroundTruthReport} & - &
+  \seqsplit{UnknownRequestError}, \seqsplit{GroundTruthAlreadyRecordedError},
+  \seqsplit{WrongPhaseError}, \seqsplit{ResolutionTimeNotReachedError},
+  \seqsplit{DeadlinePassedError}, \seqsplit{UnauthorizedRelayError},
+  \seqsplit{NonConformingGroundTruthError} \\
+\hline
 \seqsplit{retryTransfer} & RequestId, Address & - & \seqsplit{UnknownRequestError},
   \seqsplit{WrongPhaseError}, \seqsplit{DeadlinePassedError}, \seqsplit{NoUnresolvedTransferError},
   \seqsplit{TransferFailedError} \\
@@ -703,6 +764,11 @@ getStatus & RequestId & \seqsplit{RequestStatus} & \seqsplit{UnknownRequestError
 getResult & RequestId & $\mathbb{R} \times \mathbb{R} \times \mathbb{R}
   \times \mathbb{N}$ (result, lowest, highest, count) &
   \seqsplit{UnknownRequestError}, \seqsplit{ResultUnavailableError} \\
+\hline
+\seqsplit{getGroundTruth} & RequestId & \seqsplit{GroundTruthStatus} $\times$
+  ($\mathbb{R} \cup \{\bot\}$) $\times$ Timestamp $\times$ Timestamp
+  (status, value, resolution time, ground truth deadline) &
+  \seqsplit{UnknownRequestError} \\
 \hline
 \end{longtable}
 
@@ -720,7 +786,10 @@ Each request \texttt{r} has these state variables.
 \item \texttt{r.deadline}: Timestamp $\cup$ \{$\bot$\} -- the deadline of the
   current phase
 \item \texttt{r.pendingDeadline}: Timestamp $\cup$ \{$\bot$\} -- the deadline
-  for retrying unresolved reward transfers
+  for retrying unresolved reward transfers, set when the rewards are
+  distributed
+\item \texttt{r.resolutionTime}, \texttt{r.groundTruthDeadline}: Timestamp --
+  when the ground truth is expected, and the last time it can be recorded
 \item \texttt{r.accepted}: sequence of Address, in order of acceptance
 \item \texttt{r.commitment}: Address $\rightarrow$ Hash $\cup$ \{$\bot$\}
 \item \texttt{r.outcome}: Address $\rightarrow$ ParticipationOutcome
@@ -729,7 +798,19 @@ Each request \texttt{r} has these state variables.
 \item \texttt{r.snapshot}: Address $\rightarrow$ $\mathbb{R}$ -- reputations
   when the reveal phase ends
 \item \texttt{r.result}, \texttt{r.lowest}, \texttt{r.highest}: $\mathbb{R}$
-  $\cup$ \{$\bot$\}; \texttt{r.included}: $\mathbb{N}$
+  $\cup$ \{$\bot$\}
+\item \texttt{r.included}: set of Address -- the providers whose predictions
+  were included in the aggregate
+\item \texttt{r.weights}: Address $\rightarrow$ $\mathbb{R}$ -- the
+  aggregation weight of each included prediction, kept for the reputation
+  update and for \rref{FR_GroundTruthMissingRewards}
+\item \texttt{r.groundTruthStatus}: GroundTruthStatus; \texttt{r.groundTruth}:
+  $\mathbb{R}$ $\cup$ \{$\bot$\}; \texttt{r.groundTruthTime}: Timestamp
+  $\cup$ \{$\bot$\} -- the recorded ground truth and when it was recorded
+\item \texttt{r.reputationChange}: Address $\rightarrow$ $\mathbb{R}$ $\cup$
+  \{$\bot$\} -- the reputation change calculated for each included provider
+  when the request is resolved, before the range limit; $\bot$ until then, and
+  for every provider if the ground truth was unavailable
 \item \texttt{r.unresolved}: Address $\rightarrow$ $\mathbb{N}$ -- rewards held
   in escrow because their transfer failed
 \end{itemize}
@@ -750,16 +831,30 @@ For every request \texttt{r}:
 \item \texttt{r.status} = Completed $\Rightarrow$ \texttt{r.unresolved} is
   empty
 \item \texttt{r.result} $\neq$ $\bot$ $\Rightarrow$ \texttt{r.status} $\in$
-  \{PendingTransfer, Completed\}
+  \{AwaitingGroundTruth, Resolution, PendingTransfer, Completed\}
+\item \texttt{r.groundTruthDeadline} = \texttt{r.resolutionTime} +
+  \texttt{GROUND\_TRUTH\_WAIT\_PERIOD}
+\item \texttt{r.groundTruth} $\neq$ $\bot$ $\Leftrightarrow$
+  \texttt{r.groundTruthStatus} = Recorded, and \texttt{r.groundTruthStatus}
+  $\neq$ Pending $\Rightarrow$ \texttt{r.status} $\in$ \{Resolution,
+  PendingTransfer, Completed\}
 \end{itemize}
-A new request starts in Acceptance with no accepted providers and no result, so
-the invariant holds initially, and each access program preserves it.
+A new request starts in Acceptance with no accepted providers, no result, and
+its ground truth Pending, so the invariant holds initially, and each access
+program preserves it.
 
 \subsubsection{Assumptions}
 
 \begin{itemize}
 \item The \texttt{Address} arguments are the signers of the transaction.
 \item \texttt{advancePhase} is called by any party. Nothing advances on its own.
+\item \texttt{recordGroundTruth} is called by the Ground Truth Relay
+  (\mref{mGroundTruthRelay}). A call by any other party is rejected, because
+  the Ground Truth Verifier accepts values only from the authorized relay.
+\item The Ground Truth Relay submits only values it has confirmed came from the
+  task's ground truth source (\rref{FR_GroundTruthSourceCheck}), and the source
+  reports correct values. This module checks who submitted a value, not where
+  it came from or whether it is correct.
 \item A call that raises an exception leaves all state unchanged.
 \item Salts are at least 256 bits and are generated by the Participation Client
   (\mref{mParticipation}).
@@ -782,8 +877,13 @@ the invariant holds initially, and each access program preserves it.
 \item transition: Let \texttt{params} := \texttt{getTaskParameters(taskId)}.
   \texttt{transfer(Wallet(requester), RequestEscrow(id), payment)}. Create a
   request with \texttt{status} := Acceptance, \texttt{deadline} :=
-  \texttt{ChainClock} + \texttt{params.acceptancePeriod}, and
-  \texttt{minProviders}, \texttt{maxProviders} taken from \texttt{params}.
+  \texttt{ChainClock} + \texttt{params.acceptancePeriod},
+  \texttt{minProviders}, \texttt{maxProviders} taken from \texttt{params},
+  \texttt{resolutionTime} := \texttt{ChainClock} +
+  \texttt{params.resolutionDelay} (\rref{FR_TaskResolutionDelay}),
+  \texttt{groundTruthDeadline} := \texttt{resolutionTime} +
+  \texttt{GROUND\_TRUTH\_WAIT\_PERIOD} (\rref{FR_GroundTruthMissing}), and
+  \texttt{groundTruthStatus} := Pending.
 \item output: \textit{out} := the new request's \texttt{id}
 \item exception: \textit{exc} := (the task does not exist $\Rightarrow$
   UnknownTaskError $\mid$ \texttt{payment} $\le$
@@ -833,8 +933,7 @@ the invariant holds initially, and each access program preserves it.
   Otherwise \texttt{r.outcome[provider]} := RevealNonConforming. A rejected
   reveal is recorded and penalized when the request ends, not reported as an
   exception, so that the record is not rolled back. If every provider with a
-  commitment has now revealed, run \texttt{enterFinalization(r,
-  ChainClock)}.
+  commitment has now revealed, run \texttt{enterFinalization(r)}.
 \item exception: \textit{exc} := (\texttt{r.status} $\neq$ Reveal $\Rightarrow$
   WrongPhaseError $\mid$ \texttt{ChainClock} $\ge$ \texttt{r.deadline}
   $\Rightarrow$ DeadlinePassedError $\mid$ \texttt{r.commitment[provider]} =
@@ -851,14 +950,19 @@ the invariant holds initially, and each access program preserves it.
     otherwise \texttt{r.status} := Commit and \texttt{r.deadline} :=
     \texttt{r.deadline} + \texttt{COMMIT\_PERIOD}.
   \item Commit and \texttt{ChainClock} $\ge$ \texttt{r.deadline}: if no
-    provider has a commitment, \texttt{enterFinalization(r, r.deadline)};
+    provider has a commitment, \texttt{enterFinalization(r)};
     otherwise \texttt{r.status} := Reveal and \texttt{r.deadline} :=
     \texttt{r.deadline} + \texttt{REVEAL\_PERIOD}.
   \item Reveal and \texttt{ChainClock} $\ge$ \texttt{r.deadline}:
-    \texttt{enterFinalization(r, r.deadline)}.
+    \texttt{enterFinalization(r)}.
   \item Finalization: let $I$ be the providers with outcome ValidReveal and
     a non-zero snapshot reputation. If $|I| < \texttt{r.minProviders}$,
     \texttt{cancel(r)}; otherwise \texttt{finalize(r, I)}.
+  \item AwaitingGroundTruth and \texttt{ChainClock} $\ge$
+    \texttt{r.groundTruthDeadline}: \texttt{r.groundTruthStatus} :=
+    Unavailable and \texttt{r.status} := Resolution. No reputation changes
+    for the request (\rref{FR_GroundTruthMissing}).
+  \item Resolution: \texttt{resolve(r)}.
   \item PendingTransfer and \texttt{ChainClock} $\ge$
     \texttt{r.pendingDeadline}: burn every unresolved reward with
     \texttt{transfer(RequestEscrow(id), Burn, amount)}, clear
@@ -867,6 +971,28 @@ the invariant holds initially, and each access program preserves it.
 \item exception: \textit{exc} := (the request does not exist $\Rightarrow$
   UnknownRequestError $\mid$ an overflow occurs in a called module
   $\Rightarrow$ ArithmeticOverflowError)
+\end{itemize}
+
+\noindent \texttt{recordGroundTruth}(id, report):
+\begin{itemize}
+\item transition: Let $G$ := \texttt{verifyGroundTruth(report)}. Then
+  \texttt{r.groundTruth} := $G$,
+  \texttt{r.groundTruthStatus} := Recorded, \texttt{r.groundTruthTime} :=
+  \texttt{ChainClock}, and \texttt{r.status} := Resolution
+  (\rref{FR_GroundTruthVerification}). The reputation updates and rewards are
+  applied by the next \texttt{advancePhase}.
+\item exception: \textit{exc} := (the request does not exist $\Rightarrow$
+  UnknownRequestError $\mid$ \texttt{r.groundTruthStatus} $\neq$ Pending
+  $\Rightarrow$ GroundTruthAlreadyRecordedError (\rref{FR_OneGroundTruth})
+  $\mid$ \texttt{r.status} $\neq$ AwaitingGroundTruth $\Rightarrow$
+  WrongPhaseError $\mid$ \texttt{ChainClock} $<$ \texttt{r.resolutionTime}
+  $\Rightarrow$ ResolutionTimeNotReachedError $\mid$ \texttt{ChainClock}
+  $\ge$ \texttt{r.groundTruthDeadline} $\Rightarrow$ DeadlinePassedError
+  $\mid$ \texttt{verifyGroundTruth} raises UnauthorizedRelayError
+  $\Rightarrow$ UnauthorizedRelayError $\mid$
+  \texttt{isValidOutput(r.taskId, $G$)} is false $\Rightarrow$
+  NonConformingGroundTruthError). Because an exception leaves all state
+  unchanged, a rejected value is not recorded.
 \end{itemize}
 
 \noindent \texttt{retryTransfer}(id, provider):
@@ -884,11 +1010,13 @@ the invariant holds initially, and each access program preserves it.
 \end{itemize}
 
 \noindent \texttt{getStatus}(id), \texttt{getOutcome}(id, provider),
-\texttt{getResult}(id):
+\texttt{getResult}(id), \texttt{getGroundTruth}(id):
 \begin{itemize}
 \item output: \textit{out} := \texttt{r.status}; \texttt{r.outcome[provider]};
   (\texttt{r.result}, \texttt{r.lowest}, \texttt{r.highest},
-  \texttt{r.included})
+  $|\texttt{r.included}|$); (\texttt{r.groundTruthStatus},
+  \texttt{r.groundTruth}, \texttt{r.resolutionTime},
+  \texttt{r.groundTruthDeadline})
 \item exception: \textit{exc} := (the request does not exist $\Rightarrow$
   UnknownRequestError $\mid$ for \texttt{getOutcome}, \texttt{provider}
   $\notin$ \texttt{r.accepted} $\Rightarrow$ NotAcceptedError $\mid$ for
@@ -899,9 +1027,9 @@ the invariant holds initially, and each access program preserves it.
 \subsubsection{Local Functions}
 
 \begin{itemize}
-\item \texttt{enterFinalization(r, t)}: \texttt{r.snapshot} := the current
-  reputation of each provider with a commitment; \texttt{r.pendingDeadline} :=
-  $t$ + \texttt{PENDING\_TRANSFER\_PERIOD}; \texttt{r.status} := Finalization.
+\item \texttt{enterFinalization(r)}: \texttt{r.snapshot} := the current
+  reputation of each provider with a commitment; \texttt{r.status} :=
+  Finalization.
 \item \texttt{moveStake(task, a, destination, amount)}:
   \texttt{deductStake(task, a, amount)}, then
   \texttt{transfer(StakeEscrow(task, a), destination, amount)}.
@@ -929,19 +1057,41 @@ the invariant holds initially, and each access program preserves it.
     \texttt{highest}) := \texttt{resultSpread(p)}. On \texttt{AggregationError},
     refund the requester, run \texttt{releaseReservations(r)} and
     \texttt{applyPenalties(r)}, set \texttt{r.status} := Failed, and stop.
-  \item $\rho'$ := \texttt{updateReputations(p, $\rho$, F)}. Call
-    \texttt{setReputation} for each provider in $I$. For each provider whose new
-    reputation is 0, call \texttt{unregisterProvider(r.taskId, a, $\top$)}.
-  \item (\texttt{shares}, \texttt{remainder}) :=
-    \texttt{calculateRewards(r.payment, $\rho$, $\rho'$)}. Transfer each
-    positive share from \texttt{RequestEscrow(id)} to the provider's wallet. If
-    a transfer fails, record the share in \texttt{r.unresolved}. Refund
-    \texttt{remainder} to \texttt{r.requester}.
-  \item Store \texttt{F}, \texttt{lowest}, \texttt{highest}, and $|I|$ in
-    \texttt{r.result}, \texttt{r.lowest}, \texttt{r.highest}, and
-    \texttt{r.included}. Run \texttt{releaseReservations(r)} and
-    \texttt{applyPenalties(r)}.
-  \item \texttt{r.status} := Completed if \texttt{r.unresolved} is empty,
+  \item Store \texttt{F}, \texttt{lowest}, and \texttt{highest} in
+    \texttt{r.result}, \texttt{r.lowest}, and \texttt{r.highest},
+    \texttt{r.included} := $I$, and \texttt{r.weights} :=
+    \texttt{aggregationWeights($\rho$)}.
+  \item Run \texttt{releaseReservations(r)} and \texttt{applyPenalties(r)}
+    (\rref{FR_StakeReservationRelease}).
+  \item \texttt{r.status} := AwaitingGroundTruth
+    (\rref{FR_AwaitingGroundTruth}).
+  \end{enumerate}
+\item \texttt{resolve(r)}: with $I$ := \texttt{r.included} in a fixed order,
+  $p$ their predictions, $w$ their weights from \texttt{r.weights}, and, for
+  each provider $a$ in $I$, $c_a$ := \texttt{getReputation(r.taskId, a)} if
+  \texttt{isRegistered(r.taskId, a)}, and $\bot$ otherwise:
+  \begin{enumerate}
+  \item If \texttt{r.groundTruthStatus} = Recorded: ($\delta$, $c'$) :=
+    \texttt{updateReputations(p, w, c, r.groundTruth)} and
+    \texttt{r.reputationChange} := $\delta$. For each $a$ with $c'_a \neq
+    \bot$, call \texttt{setReputation(r.taskId, a,} $c'_a$\texttt{)}, and if $c'_a$ =
+    0, call \texttt{unregisterProvider(r.taskId, a, $\top$)}
+    (\rref{FR_UpdateProviderReputations},
+    \rref{FR_ProviderForcedUnregistration}). Then (\texttt{shares},
+    \texttt{remainder}) := \texttt{calculateRewards(r.payment, $\delta$,
+    $c'$)} (\rref{FR_DistributeRewards}).
+  \item Otherwise (\texttt{r.groundTruthStatus} = Unavailable): no reputation
+    changes, and (\texttt{shares}, \texttt{remainder}) :=
+    \texttt{calculateFallbackRewards(r.payment, $w'$)}, where $w'_a$ = $w_a$ if
+    $c_a \neq \bot$ and $\bot$ otherwise
+    (\rref{FR_GroundTruthMissingRewards}).
+  \item Transfer each positive share from \texttt{RequestEscrow(id)} to the
+    provider's wallet. If a transfer fails, record the share in
+    \texttt{r.unresolved}. Refund \texttt{remainder} to
+    \texttt{r.requester}.
+  \item \texttt{r.pendingDeadline} := \texttt{ChainClock} +
+    \texttt{PENDING\_TRANSFER\_PERIOD} (\rref{FR_PendingTransferDeadline}),
+    and \texttt{r.status} := Completed if \texttt{r.unresolved} is empty,
     otherwise PendingTransfer.
   \end{enumerate}
 \end{itemize}
@@ -979,6 +1129,10 @@ None.
   (reputations) & $\mathbb{R}$ & \seqsplit{EmptyInputError}, \seqsplit{LengthMismatchError},
   \seqsplit{InvalidReputationError}, \seqsplit{ArithmeticOverflowError}, \seqsplit{AggregationError} \\
 \hline
+\seqsplit{aggregationWeights} & seq of $\mathbb{R}$ (reputations) & seq of
+  $\mathbb{R}$ & \seqsplit{EmptyInputError}, \seqsplit{InvalidReputationError},
+  \seqsplit{ArithmeticOverflowError} \\
+\hline
 \seqsplit{resultSpread} & seq of $\mathbb{R}$ (predictions) & $\mathbb{R} \times
   \mathbb{R}$ & \seqsplit{EmptyInputError} \\
 \hline
@@ -1008,7 +1162,7 @@ None.
 \noindent \texttt{weightedMedian}($P$, $R$):
 \begin{itemize}
 \item output: \textit{out} := the weighted median of $P$ in which each
-  prediction $P_i$ has weight $R_i / \sum_j R_j$: sort the predictions in
+  prediction $P_i$ has weight \texttt{aggregationWeights($R$)}$_i$: sort the predictions in
   increasing order and take the first one at which the running total of weights
   exceeds $1/2$. If the running total was exactly $1/2$ just before it, take the
   average of that prediction and the previous one instead. (This is the
@@ -1018,6 +1172,19 @@ None.
   0$ $\Rightarrow$ InvalidReputationError $\mid$ a calculation overflows
   $\Rightarrow$ ArithmeticOverflowError $\mid$ no median is found
   $\Rightarrow$ AggregationError)
+\end{itemize}
+
+\noindent \texttt{aggregationWeights}($R$):
+\begin{itemize}
+\item output: \textit{out} := the sequence whose $i$-th entry is $R_i /
+  \sum_j R_j$. The entries are positive and sum to 1. The Request Lifecycle
+  stores them with the request, so that the same weights are used for the
+  reputation update and for rewards when the ground truth is unavailable
+  (\rref{FR_PredictionAggregation}, \rref{FR_UpdateProviderReputations},
+  \rref{FR_GroundTruthMissingRewards}).
+\item exception: \textit{exc} := ($R$ is empty $\Rightarrow$ EmptyInputError
+  $\mid$ some $R_i \le 0$ $\Rightarrow$ InvalidReputationError $\mid$ a
+  calculation overflows $\Rightarrow$ ArithmeticOverflowError)
 \end{itemize}
 
 \noindent \texttt{resultSpread}($P$):
@@ -1061,10 +1228,16 @@ None.
 \textbf{Name} & \textbf{In} & \textbf{Out} & \textbf{\seqsplit{Exceptions}} \\
 \hline
 \seqsplit{calculateRewards} & $\mathbb{N}$ (total reward), seq of $\mathbb{R}$
-  (reputations before), seq of $\mathbb{R}$ (reputations after) & seq of
-  $\mathbb{N}$ (shares) $\times$ $\mathbb{N}$ (remainder) & \seqsplit{EmptyInputError},
-  \seqsplit{LengthMismatchError}, \seqsplit{NoEligibleProvidersError}, \seqsplit{ArithmeticOverflowError},
+  (reputation changes), seq of $\mathbb{R} \cup \{\bot\}$
+  (updated reputations) & seq of $\mathbb{N}$ (shares) $\times$
+  $\mathbb{N}$ (remainder) & \seqsplit{EmptyInputError},
+  \seqsplit{LengthMismatchError}, \seqsplit{ArithmeticOverflowError},
   \seqsplit{RewardValidationError} \\
+\hline
+\seqsplit{calculateFallbackRewards} & $\mathbb{N}$ (total reward), seq of
+  $\mathbb{R} \cup \{\bot\}$ (aggregation weights) & seq of $\mathbb{N}$
+  (shares) $\times$ $\mathbb{N}$ (remainder) & \seqsplit{EmptyInputError},
+  \seqsplit{ArithmeticOverflowError}, \seqsplit{RewardValidationError} \\
 \hline
 \end{tabular}
 \end{center}
@@ -1083,30 +1256,59 @@ None.
 
 \begin{itemize}
 \item The sequences are aligned by position and list only the providers whose
-  valid predictions were included in the aggregate. ``Before'' is the
-  reputation at the end of the reveal phase and ``after'' is the reputation after
-  the update for the same request.
+  valid predictions were included in the aggregate.
+\item For \texttt{calculateRewards}, the ground truth was recorded. The
+  reputation changes are those calculated by the Reputation Handler
+  (\mref{mReputation}) before the range limit, and the updated reputations are
+  the scores after the update. A provider whose reputation was not updated,
+  because it is no longer registered for the task, has $\bot$ in the updated
+  reputations.
+\item For \texttt{calculateFallbackRewards}, the ground truth was recorded as
+  unavailable. The weights are the aggregation weights stored with the request,
+  with $\bot$ for providers no longer registered for the task.
 \end{itemize}
 
 \subsubsection{Access Routine Semantics}
 
-\noindent \texttt{calculateRewards}($T$, $R$, $R'$):
+\noindent \texttt{calculateRewards}($T$, $\Delta$, $R'$):
 \begin{itemize}
 \item output: \textit{out} := (shares $s$, remainder $T - \sum_i s_i$), where
-  provider $i$ is eligible if $R'_i \ge R_i$, and $s_i = \lfloor T \cdot R'_i /
-  W \rfloor$ for eligible providers and 0 otherwise, with $W$ the sum of $R'_j$
-  over eligible providers. Shares are proportional to the eligible providers'
-  reputation after the update.
-\item exception: \textit{exc} := ($R$ is empty $\Rightarrow$ EmptyInputError
-  $\mid$ $|R| \neq |R'|$ $\Rightarrow$ LengthMismatchError $\mid$ no provider is
-  eligible $\Rightarrow$ NoEligibleProvidersError $\mid$ a calculation
-  overflows $\Rightarrow$ ArithmeticOverflowError $\mid$ some $s_i < 0$ or
-  $\sum_i s_i > T$ $\Rightarrow$ RewardValidationError)
+  provider $i$ is eligible if $R'_i \neq \bot$ and $\Delta_i \ge 0$, and
+  \texttt{share}($T$, $R'$, $E$)$_i$ gives $s_i$, with $E$ the eligible
+  providers. Shares are proportional to the eligible providers' reputation
+  after the update. If no provider is eligible, every $s_i$ is 0 and the whole
+  reward is the remainder, which the Request Lifecycle returns to the requester
+  (\rref{FR_DistributeRewards}).
+\item exception: \textit{exc} := ($\Delta$ is empty $\Rightarrow$
+  EmptyInputError $\mid$ $|\Delta| \neq |R'|$ $\Rightarrow$
+  LengthMismatchError $\mid$ a calculation overflows $\Rightarrow$
+  ArithmeticOverflowError $\mid$ some $s_i < 0$ or $\sum_i s_i > T$
+  $\Rightarrow$ RewardValidationError (\ref{SA_RewardValidation}))
+\end{itemize}
+
+\noindent \texttt{calculateFallbackRewards}($T$, $W$):
+\begin{itemize}
+\item output: \textit{out} := (shares $s$, remainder $T - \sum_i s_i$), where
+  provider $i$ is eligible if $W_i \neq \bot$, and $s_i$ =
+  \texttt{share}($T$, $W$, $E$)$_i$, with $E$ the eligible providers. Shares
+  are proportional to the eligible providers' aggregation weights
+  (\rref{FR_GroundTruthMissingRewards}). If no provider is eligible, every
+  $s_i$ is 0 and the whole reward is the remainder. The SRS does not say what
+  happens in that case; returning the reward to the requester follows
+  \rref{FR_DistributeRewards}.
+\item exception: \textit{exc} := ($W$ is empty $\Rightarrow$ EmptyInputError
+  $\mid$ a calculation overflows $\Rightarrow$ ArithmeticOverflowError $\mid$
+  some $s_i < 0$ or $\sum_i s_i > T$ $\Rightarrow$ RewardValidationError
+  (\ref{SA_RewardValidation}))
 \end{itemize}
 
 \subsubsection{Local Functions}
 
-None.
+\begin{itemize}
+\item \texttt{share}($T$, $X$, $E$): seq of $\mathbb{N}$ -- the sequence whose
+  $i$-th entry is $\lfloor T \cdot X_i / \sum_{j \in E} X_j \rfloor$ if $i
+  \in E$, and 0 otherwise. If $E$ is empty, every entry is 0.
+\end{itemize}
 
 
 % =====================================================================
@@ -1224,7 +1426,7 @@ This module uses no other module.
 \item \texttt{REPUTATION\_MIN} = 0, \texttt{REPUTATION\_MAX} = 100:
   $\mathbb{R}$ -- the range every reputation stays within
 \item \texttt{REPUTATION\_ADJUSTMENT\_FACTOR}: $\mathbb{R}$ = 1.0 -- the factor
-  $\alpha$ that scales each change
+  $K$ that scales each change, and the largest possible gain
 \end{itemize}
 
 \subsubsection{Exported Access Programs}
@@ -1234,9 +1436,12 @@ This module uses no other module.
 \hline
 \textbf{Name} & \textbf{In} & \textbf{Out} & \textbf{\seqsplit{Exceptions}} \\
 \hline
-\seqsplit{updateReputations} & seq of $\mathbb{R}$ (predictions), seq of $\mathbb{R}$
-  (reputations), $\mathbb{R}$ (aggregate) & seq of $\mathbb{R}$ &
-  \seqsplit{EmptyInputError}, \seqsplit{LengthMismatchError}, \seqsplit{InvalidReputationError},
+\seqsplit{updateReputations} & seq of $\mathbb{R}$ (predictions), seq of
+  $\mathbb{R}$ (aggregation weights), seq of $\mathbb{R} \cup \{\bot\}$
+  (current reputations), $\mathbb{R}$ (ground truth) & seq of $\mathbb{R}$
+  (changes) $\times$ seq of $\mathbb{R} \cup \{\bot\}$ (updated
+  reputations) & \seqsplit{EmptyInputError}, \seqsplit{LengthMismatchError},
+  \seqsplit{InvalidWeightError}, \seqsplit{InvalidReputationError},
   \seqsplit{ArithmeticOverflowError} \\
 \hline
 \end{tabular}
@@ -1255,33 +1460,44 @@ None.
 \subsubsection{Assumptions}
 
 \begin{itemize}
-\item The reputations are those at the end of the reveal phase of the providers
-  whose valid predictions were included, aligned by position with the
-  predictions. The aggregate is the weighted median of those predictions.
+\item The predictions are those included in the request's aggregated result,
+  and the weights are their aggregation weights, stored with the request
+  (\rref{FR_PredictionAggregation}). The sequences are aligned by position.
+\item The current reputations are each provider's score at the time of the
+  update, not the score used for its weight, because other requests for the
+  task may have been resolved in between. A provider no longer registered for
+  the task has $\bot$.
+\item The ground truth is the value recorded for the request.
 \end{itemize}
 
 \subsubsection{Access Routine Semantics}
 
-\noindent \texttt{updateReputations}($P$, $R$, $F$):
+\noindent \texttt{updateReputations}($P$, $W$, $C$, $G$):
 \begin{itemize}
-\item output: \textit{out} := the sequence whose $i$-th entry is
-  \texttt{clampReputation}($R_i + \delta_i$), where $\sigma^2 =
-  \texttt{weightedVariance}(P, R, F)$, $\delta_i = 0$ if $\sigma^2 = 0$, and
-  otherwise $\delta_i = \alpha (1 - |F - P_i| / \sqrt{\sigma^2})$. A provider
-  closer to $F$ than one standard deviation gains reputation and one farther
-  loses it. (This is the algorithm in Appendix~A of the SRS.)
+\item output: \textit{out} := ($\delta$, $C'$), where $d_i = |G - P_i|$,
+  $\sigma^2$ = \texttt{weightedSquaredError}($P$, $W$, $G$), $\delta_i = K$ if
+  $\sigma^2 = 0$ and otherwise $\delta_i = K (1 - d_i / \sqrt{\sigma^2})$, and
+  $C'_i$ = \texttt{clampReputation}($C_i + \delta_i$) if $C_i \neq \bot$ and
+  $\bot$ otherwise. A provider closer to the ground truth than the weighted
+  root-mean-square error $\sigma$ gains reputation and one farther loses it.
+  Providers with $C_i = \bot$ are skipped, but their predictions still count
+  towards $\sigma$. $\delta$ is returned before the range limit is applied,
+  because it decides reward eligibility (\rref{FR_DistributeRewards}). (This
+  is the Ground-Truth Reputation Update algorithm in Appendix~A of the SRS,
+  \rref{FR_UpdateProviderReputations}.)
 \item exception: \textit{exc} := ($P$ is empty $\Rightarrow$ EmptyInputError
-  $\mid$ $|P| \neq |R|$ $\Rightarrow$ LengthMismatchError $\mid$ some $R_i$ is
-  not in (\texttt{REPUTATION\_MIN}, \texttt{REPUTATION\_MAX}] $\Rightarrow$
+  $\mid$ $|P|$, $|W|$, and $|C|$ are not all equal $\Rightarrow$
+  LengthMismatchError $\mid$ some $W_i \le 0$ or the $W_i$ do not sum to 1
+  $\Rightarrow$ InvalidWeightError $\mid$ some $C_i \neq \bot$ is not in
+  [\texttt{REPUTATION\_MIN}, \texttt{REPUTATION\_MAX}] $\Rightarrow$
   InvalidReputationError $\mid$ a calculation overflows $\Rightarrow$
-  ArithmeticOverflowError)
+  ArithmeticOverflowError (\nfrref{NFR_AggregationArithmeticErrors}))
 \end{itemize}
 
 \subsubsection{Local Functions}
 
 \begin{itemize}
-\item \texttt{weightedVariance}($P$, $R$, $F$): $\sum_i R_i (P_i - F)^2 /
-  \sum_i R_i$.
+\item \texttt{weightedSquaredError}($P$, $W$, $G$): $\sum_i W_i (P_i - G)^2$.
 \item \texttt{clampReputation}($x$): $\min($\texttt{REPUTATION\_MAX}$,
   \max($\texttt{REPUTATION\_MIN}$, x))$.
 \end{itemize}
@@ -1619,8 +1835,8 @@ application. It reads the blockchain and never sends transactions.
 \subsection{Uses}
 
 This module uses the \texttt{TaskDefinition} type of Provider Registry
-(\mref{mRegistry}), the \texttt{RequestStatus} type of Request Lifecycle
-(\mref{mLifecycle}), and the \texttt{TransactionStatus} type of Transaction
+(\mref{mRegistry}), the \texttt{RequestStatus} and \texttt{GroundTruthStatus}
+types of Request Lifecycle (\mref{mLifecycle}), and the \texttt{TransactionStatus} type of Transaction
 Manager (\mref{mTransaction}). It reads the blockchain through its
 environment variable \texttt{BlockchainNetwork}.
 
@@ -1644,7 +1860,20 @@ None.
   \texttt{acceptedProviders}: set of Address,
   \texttt{result}, \texttt{lowest}, \texttt{highest}: $\mathbb{R}$ $\cup$
   \{$\bot$\}, \texttt{includedCount}: $\mathbb{N}$,
-  \texttt{elapsed}: Duration $\cup$ \{$\bot$\})
+  \texttt{elapsed}: Duration $\cup$ \{$\bot$\},
+  \texttt{resolutionTime}, \texttt{groundTruthDeadline}: Timestamp,
+  \texttt{groundTruthStatus}: GroundTruthStatus, \texttt{groundTruth},
+  \texttt{error}: $\mathbb{R}$ $\cup$ \{$\bot$\}) -- \texttt{error} is the
+  absolute difference between the ground truth and the result, once both are
+  recorded (\rref{FR_GroundTruthResultDelivery})
+\item \texttt{ProviderAccuracy} = (\texttt{address}: Address, \texttt{mae}:
+  $\mathbb{R}$ $\cup$ \{$\bot$\}, \texttt{count}: $\mathbb{N}$)
+\item \texttt{TaskAccuracy} = (\texttt{taskId}: TaskId, \texttt{resultMae}:
+  $\mathbb{R}$ $\cup$ \{$\bot$\}, \texttt{count}: $\mathbb{N}$,
+  \texttt{providers}: seq of ProviderAccuracy) -- the MAE of the task's
+  results and of each registered provider's predictions, each with the number
+  of requests it was calculated over (\rref{FR_TaskAccuracy}). An MAE is
+  $\bot$ when its count is 0.
 \item \texttt{PendingTransfer} = (\texttt{requestId}: RequestId,
   \texttt{amount}: $\mathbb{N}$, \texttt{deadline}: Timestamp)
 \item \texttt{TransactionInfo} = (\texttt{id}: TransactionId,
@@ -1684,6 +1913,15 @@ getTask & TaskId & TaskInfo & \seqsplit{UnknownTaskError}, \seqsplit{NetworkUnav
   \seqsplit{NetworkUnavailableError} \\
 \hline
 \seqsplit{listRequests} & Address (requester) & seq of \seqsplit{RequestInfo} &
+  \seqsplit{NetworkUnavailableError} \\
+\hline
+\seqsplit{listAcceptedRequests} & Address (provider) & seq of \seqsplit{RequestInfo} &
+  \seqsplit{NetworkUnavailableError} \\
+\hline
+\seqsplit{listAwaitingGroundTruth} & - & seq of \seqsplit{RequestInfo} &
+  \seqsplit{NetworkUnavailableError} \\
+\hline
+\seqsplit{getTaskAccuracy} & TaskId & \seqsplit{TaskAccuracy} & \seqsplit{UnknownTaskError},
   \seqsplit{NetworkUnavailableError} \\
 \hline
 \seqsplit{getPendingTransfers} & Address (provider) & seq of \seqsplit{PendingTransfer} &
@@ -1771,11 +2009,38 @@ invariant.
 \begin{itemize}
 \item output: \textit{out} := the on-chain record of a request, or of each
   request created by \texttt{requester} (most recent first), including its
-  status and, once available, its result, lowest and highest included
-  prediction, number of included predictions, and the time elapsed from
-  creation to finalization
+  status, resolution time, and ground truth deadline and, once available, its
+  result, lowest and highest included prediction, number of included
+  predictions, the time elapsed from creation to finalization, and its ground
+  truth with the absolute difference from the result
+  (\rref{FR_FinalResultDelivery}, \rref{FR_GroundTruthResultDelivery})
 \item exception: \textit{exc} := (the request does not exist $\Rightarrow$
   UnknownRequestError $\mid$ the blockchain cannot be reached $\Rightarrow$
+  NetworkUnavailableError)
+\end{itemize}
+
+\noindent \texttt{listAcceptedRequests}(provider), \texttt{listAwaitingGroundTruth}():
+\begin{itemize}
+\item output: \textit{out} := the on-chain records of the requests that
+  \texttt{provider} accepted, most recent first (\rref{FR_ProviderDashboard});
+  the on-chain records of every request whose status is AwaitingGroundTruth,
+  earliest resolution time first (\rref{FR_GroundTruthRetrieval})
+\item exception: \textit{exc} := (the blockchain cannot be reached
+  $\Rightarrow$ NetworkUnavailableError)
+\end{itemize}
+
+\noindent \texttt{getTaskAccuracy}(id):
+\begin{itemize}
+\item output: \textit{out} := with $Q$ the requests for task \texttt{id} whose
+  ground truth status is Recorded: \texttt{resultMae} :=
+  \texttt{mae}(the pairs (result, ground truth) of $Q$) and \texttt{count} :=
+  $|Q|$; and for each provider registered for the task, the
+  \texttt{mae} of the pairs (prediction, ground truth) over the requests in
+  $Q$ that included that provider's prediction, with their number
+  (\rref{FR_TaskAccuracy}). Requests whose ground truth was unavailable are
+  not counted.
+\item exception: \textit{exc} := (the task does not exist $\Rightarrow$
+  UnknownTaskError $\mid$ the blockchain cannot be reached $\Rightarrow$
   NetworkUnavailableError)
 \end{itemize}
 
@@ -1795,6 +2060,8 @@ invariant.
 \begin{itemize}
 \item \texttt{decode}(data): converts raw on-chain account data into the
   types above.
+\item \texttt{mae}(pairs): $\mathbb{R}$ $\cup$ \{$\bot$\} -- the mean of
+  $|x - y|$ over the pairs $(x, y)$, or $\bot$ if there are none.
 \end{itemize}
 
 
@@ -2109,11 +2376,14 @@ None.
   TaskId, \texttt{payment}: $\mathbb{N}$, \texttt{phase}: RequestStatus,
   \texttt{acceptanceDeadline}, \texttt{commitDeadline},
   \texttt{latestRevealDeadline}: Timestamp, \texttt{revealDeadline}: Timestamp
-  $\cup$ \{$\bot$\}, \texttt{acceptedCount}: $\mathbb{N}$, \texttt{accepted}:
+  $\cup$ \{$\bot$\}, \texttt{resolutionTime}: Timestamp,
+  \texttt{acceptedCount}: $\mathbb{N}$, \texttt{accepted}:
   $\mathbb{B}$, \texttt{deadlinePassed}: $\mathbb{B}$) -- what
   \rref{FR_RequestBroadcast} requires a provider to be told about a request.
   \texttt{accepted} says whether this listener's provider accepted the
-  request. \texttt{deadlinePassed} says whether the deadline of the recorded
+  request. \texttt{resolutionTime} is when the request's ground truth is
+  expected, and so when the provider's reputation and reward for it will be
+  decided. \texttt{deadlinePassed} says whether the deadline of the recorded
   phase has passed but the phase has not yet been advanced on-chain.
 \item \texttt{ListenerEvent} = NewRequest(RequestSnapshot) $|$
   PhaseChanged(RequestSnapshot) $|$ RequestEnded(RequestSnapshot) $|$
@@ -2428,8 +2698,8 @@ the Transaction Manager and shows the user the outcome.
 \item \textbf{Chain Observer (\mref{mChain}):} \texttt{listTasks},
   \texttt{getTask}, \texttt{listProviders}, \texttt{getRequestInfo}
   (including the request's accepted providers), \texttt{listRequests},
-  \texttt{getTransactionHistory}, \texttt{getBalances}, \texttt{subscribe},
-  and \texttt{unsubscribe}.
+  \texttt{getTaskAccuracy}, \texttt{getTransactionHistory},
+  \texttt{getBalances}, \texttt{subscribe}, and \texttt{unsubscribe}.
 \item \textbf{Transaction Manager (\mref{mTransaction}):}
   \texttt{prepareTransaction}, \texttt{signTransaction},
   \texttt{submitTransaction}, \texttt{getStatus}, the types
@@ -2564,24 +2834,35 @@ true after \texttt{init}, and every access program keeps it true.
   \texttt{session} = $\bot$, \texttt{Screen} asks the user to sign in instead.
   \begin{itemize}
   \item Marketplace: every task from \texttt{listTasks}, with its definition,
-    minimum provider stake, and number of registered providers
-    (\rref{FR_TaskBrowsing}), and each task's providers from
+    including its ground truth source and resolution delay, minimum provider
+    stake, number of registered providers (\rref{FR_TaskBrowsing}), and the
+    MAE of its results with the number of requests it covers from
+    \texttt{getTaskAccuracy} (\rref{FR_TaskAccuracy}), and each task's
+    providers from
     \texttt{listProviders} with their reputation and
     \texttt{getPublicProfile} (\rref{FR_PublicAccess},
     \nfrref{NFR_PublicPagesPrivacy}). This page does not need the user to be
     signed in.
-  \item Task: the task \texttt{item} from \texttt{getTask} and its providers
-    from \texttt{listProviders}.
+  \item Task: the task \texttt{item} from \texttt{getTask}, its providers
+    from \texttt{listProviders}, and its accuracy from
+    \texttt{getTaskAccuracy}: the MAE of the task's results and of each
+    provider's predictions, each with the number of requests it covers
+    (\rref{FR_TaskAccuracy}).
   \item CreateTask and NewRequest: the forms for creating a task and for
-    submitting a request.
+    submitting a request. The task form asks for the ground truth source, a
+    description of the observed value it will report, and the resolution delay
+    (\rref{FR_TaskGroundTruth}, \rref{FR_TaskResolutionDelay}).
   \item Request: if the user submitted the request \texttt{item}, its status
-    from \texttt{getRequestInfo} and, once available, the result, the lowest
-    and highest included predictions, the number of predictions included, and
-    the time elapsed (\rref{FR_FinalResultDelivery},
-    \rref{FR_ResultSpread}).
+    and resolution time from \texttt{getRequestInfo} and, once available, the
+    result, the lowest and highest included predictions, the number of
+    predictions included, and the time elapsed (\rref{FR_FinalResultDelivery},
+    \rref{FR_ResultSpread}). Once the ground truth is recorded, it shows the
+    ground truth and its absolute difference from the result
+    (\rref{FR_GroundTruthResultDelivery}). If the ground truth was recorded as
+    unavailable, it says so.
   \item History: the user's requests from \texttt{listRequests}, with the
-    status, the result once available, and the name saved in their profile
-    (\rref{FR_RequestHistory}).
+    status, the result and ground truth once available, and the name saved in
+    their profile (\rref{FR_RequestHistory}).
   \item TransactionHistory: the user's transactions from
     \texttt{getTransactionHistory}, each with the identifier needed to look it
     up on the blockchain (\rref{FR_TransactionVerification}).
@@ -2605,7 +2886,9 @@ true after \texttt{init}, and every access program keeps it true.
   shows an error, so the request is rejected before the user is asked to pay
   (\rref{FR_RequestValidation}). Otherwise, prepares the request with
   \texttt{prepare(CreateRequest(t, payment), input, $\bot$)}
-  (\rref{FR_RequestSubmission}, \rref{FR_RequestPayment}).
+  (\rref{FR_RequestSubmission}, \rref{FR_RequestPayment}). With the preview,
+  \texttt{Screen} also shows when the ground truth is expected: the current
+  time plus the task's resolution delay (\rref{FR_TaskResolutionDelay}).
 \end{itemize}
 
 \noindent \texttt{confirmTransaction}():
@@ -2664,6 +2947,11 @@ true after \texttt{init}, and every access program keeps it true.
   \item When one of the user's requests is completed, failed, or cancelled,
     its input is deleted with \texttt{deleteInput}
     (\rref{FR_InputDeletion}).
+  \item When the ground truth of one of the user's requests is recorded,
+    \texttt{Screen} shows a notice with the ground truth and its difference
+    from the result (\rref{FR_GroundTruthResultDelivery}). When it is recorded
+    as unavailable, \texttt{Screen} shows a notice saying so
+    (\rref{FR_GroundTruthMissing}).
   \end{itemize}
 \item \texttt{finish}(s): if the transaction \texttt{s} created a request,
   stores its input with \texttt{storeInput}, saves the task name in the user's
@@ -2700,6 +2988,7 @@ and on giving providers a clear view of how they are doing on each task.
   \texttt{getPublicProfile}, and their types.
 \item \textbf{Chain Observer (\mref{mChain}):} \texttt{listTasks},
   \texttt{getTask}, \texttt{listProviders}, \texttt{getProviderInfo},
+  \texttt{listAcceptedRequests}, \texttt{getTaskAccuracy},
   \texttt{getPendingTransfers}, \texttt{getTransactionHistory},
   \texttt{getBalances}, and \texttt{subscribe}.
 \item \textbf{Transaction Manager (\mref{mTransaction}):} the same routines,
@@ -2795,13 +3084,16 @@ true after \texttt{init}, and every access program keeps it true.
   Marketplace, TransactionHistory, and Profile show the same information as in
   the Requester Interface. The other pages show:
   \begin{itemize}
-  \item Task: the task \texttt{item} from \texttt{getTask} and its providers,
-    with the option to register for it.
+  \item Task: the task \texttt{item} from \texttt{getTask}, including its
+    ground truth source and resolution delay, its providers, and its accuracy
+    from \texttt{getTaskAccuracy} (\rref{FR_TaskAccuracy}), with the option to
+    register for it.
   \item Dashboard: for each task the provider is registered for, their
-    reputation, stake, and rewards earned from \texttt{getProviderInfo}
-    (\rref{FR_ProviderDashboard}), and for each reward held from
-    \texttt{getPendingTransfers}, the amount and the pending transfer deadline
-    (\rref{FR_PendingTransferNotice}).
+    reputation, stake, and rewards earned from \texttt{getProviderInfo}, and
+    the resolution time of each request from \texttt{listAcceptedRequests}
+    that has not yet been resolved (\rref{FR_ProviderDashboard}); and for each
+    reward held from \texttt{getPendingTransfers}, the amount and the pending
+    transfer deadline (\rref{FR_PendingTransferNotice}).
   \end{itemize}
 \end{itemize}
 
@@ -2822,7 +3114,10 @@ true after \texttt{init}, and every access program keeps it true.
   and stake from \texttt{getProviderInfo}, and explains how much of the stake
   will be returned or burned based on their reputation
   (\rref{FR_ProviderWillingUnregistration},
-  \rref{FR_ProviderUnregistrationStakeReturn}).
+  \rref{FR_ProviderUnregistrationStakeReturn}). If the provider has accepted
+  requests for the task that are not yet resolved, Preflight's
+  HasActiveRequests issue is shown instead, with the latest ground truth
+  deadline among them.
 \end{itemize}
 
 \noindent \texttt{retryReward}(id):
@@ -2839,7 +3134,10 @@ true after \texttt{init}, and every access program keeps it true.
   Interface.
 \item \texttt{onChange}(event): the same as in the Requester Interface for
   transactions. If a new reward transfer for the provider is held,
-  \texttt{Screen} also shows a notice (\rref{FR_PendingTransferNotice}).
+  \texttt{Screen} also shows a notice (\rref{FR_PendingTransferNotice}). If
+  the ground truth of a request that included the provider's prediction is
+  recorded as unavailable, \texttt{Screen} shows a notice saying so
+  (\rref{FR_GroundTruthMissing}).
 \end{itemize}
 
 \newpage
@@ -3192,6 +3490,324 @@ keeps it true.
 
 \newpage
 
+% =====================================================================
+\section{MIS of Ground Truth Verifier (\mref{mGroundTruthVerifier})}
+\label{misGroundTruthVerifier}
+% =====================================================================
+
+\subsection{Module}
+
+Ground Truth Verifier (\mref{mGroundTruthVerifier}). An abstract object
+implemented in the on-chain program. It stores which Ground Truth Relay
+(\mref{mGroundTruthRelay}) is authorized, allows only the DAIIM team to change
+it, and checks that a ground truth value submitted for an inference request was
+submitted by that relay. It only checks who submitted a value. The relay
+confirms that the value came from the task's source, and the Request Lifecycle
+(\mref{mLifecycle}) records it. The Request Lifecycle does not depend on how
+the check is made, so the check could later be changed, for example to verify
+values from the sources directly (\lcref{LC_groundTruthSource}).
+
+\subsection{Uses}
+
+This module uses no other module. It reads who signed a transaction through its
+environment variable \texttt{TransactionSigners}.
+
+\subsection{Syntax}
+
+\subsubsection{Exported Constants}
+
+None.
+
+\subsubsection{Exported Types}
+\begin{itemize}
+\item \texttt{GroundTruthReport} = (\texttt{value}: $\mathbb{R}$) -- the ground
+  truth submitted for one request. It needs no other field at present, because
+  the signature on the transaction shows who submitted it.
+\end{itemize}
+
+\subsubsection{Exported Access Programs}
+
+\begin{center}
+\begin{tabular}{p{3.2cm} p{5.4cm} p{1.4cm} p{4.6cm}}
+\hline
+\textbf{Name} & \textbf{In} & \textbf{Out} & \textbf{\seqsplit{Exceptions}} \\
+\hline
+init & Address (team authority), Address (relay) & - & - \\
+\hline
+setRelay & Address (new relay) & - & \seqsplit{NotTeamAuthorityError} \\
+\hline
+getRelay & - & Address & - \\
+\hline
+\seqsplit{verifyGroundTruth} & \seqsplit{GroundTruthReport} & $\mathbb{R}$ &
+  \seqsplit{UnauthorizedRelayError} \\
+\hline
+\end{tabular}
+\end{center}
+
+\subsection{Semantics}
+
+\subsubsection{State Variables}
+
+\begin{itemize}
+\item \texttt{authority}: Address -- the DAIIM team's account, the only one
+  that can change the authorized relay
+\item \texttt{relay}: Address -- the account of the authorized Ground Truth
+  Relay (\rref{FR_GroundTruthRelayAuthority})
+\end{itemize}
+
+\subsubsection{Environment Variables}
+
+\begin{itemize}
+\item \texttt{TransactionSigners}: set of Address -- the accounts that signed
+  the transaction being executed. The blockchain checks the signatures before
+  the on-chain program runs. This module only reads it.
+\end{itemize}
+
+\subsubsection{State Invariant}
+
+After \texttt{init}, exactly one relay is authorized at any time, and
+\texttt{authority} keeps the value it was given. \texttt{setRelay} replaces
+\texttt{relay} and changes nothing else, and the other access programs change
+no state, so every access program preserves the invariant.
+
+\subsubsection{Assumptions}
+
+\begin{itemize}
+\item \texttt{init} is called once, by the DAIIM team when the on-chain program
+  is deployed, before the other access programs.
+\item \texttt{authority} is held only by the DAIIM team and is not the relay's
+  own account, so a leaked relay credential cannot be used to change the
+  authorized relay.
+\item The authorized relay is trusted to submit the value its source reported.
+  This module checks who submitted a value, not where the value came from or
+  whether it is correct.
+\item The caller checks that the request is waiting for its ground truth, that
+  its resolution time has passed, that its ground truth deadline has not, and
+  that the value conforms to the task's output schema.
+\end{itemize}
+
+\subsubsection{Access Routine Semantics}
+
+\noindent \texttt{init}(a, newRelay):
+\begin{itemize}
+\item transition: \texttt{authority} := \texttt{a} and \texttt{relay} :=
+  \texttt{newRelay}
+\end{itemize}
+
+\noindent \texttt{setRelay}(newRelay):
+\begin{itemize}
+\item transition: \texttt{relay} := \texttt{newRelay}. Values submitted by the
+  previous relay are rejected from then on. Ground truth that is already
+  recorded does not change (\rref{FR_OneGroundTruth}).
+\item exception: \textit{exc} := (\texttt{authority} $\notin$
+  \texttt{TransactionSigners} $\Rightarrow$ NotTeamAuthorityError)
+  (\rref{FR_GroundTruthRelayAuthority})
+\end{itemize}
+
+\noindent \texttt{getRelay}():
+\begin{itemize}
+\item output: \textit{out} := \texttt{relay}
+\end{itemize}
+
+\noindent \texttt{verifyGroundTruth}(report):
+\begin{itemize}
+\item output: \textit{out} := \texttt{report.value}
+  (\rref{FR_GroundTruthVerification})
+\item exception: \textit{exc} := (\texttt{relay} $\notin$
+  \texttt{TransactionSigners} $\Rightarrow$ UnauthorizedRelayError)
+\end{itemize}
+
+\subsubsection{Local Functions}
+
+None.
+
+\newpage
+
+% =====================================================================
+\section{MIS of Ground Truth Relay (\mref{mGroundTruthRelay})}
+\label{misGroundTruthRelay}
+% =====================================================================
+
+\subsection{Module}
+
+Ground Truth Relay (\mref{mGroundTruthRelay}). An abstract object implemented
+in the off-chain application. Once a request's resolution time has passed, it
+obtains the request's ground truth from the task's third-party source, confirms
+that the value came from that source, and submits it to the on-chain program.
+It is run by the DAIIM team and is trusted for this step: the Ground Truth
+Verifier (\mref{mGroundTruthVerifier}) checks that a value was submitted by
+this module, but not where the value came from. Other parties cannot submit
+ground truth, and this module cannot change a value once it is recorded.
+
+\subsection{Uses}
+
+\begin{itemize}
+\item \textbf{Chain Observer (\mref{mChain}):} \texttt{listAwaitingGroundTruth},
+  \texttt{getTask}, and the type \texttt{RequestInfo}.
+\item \textbf{Request Lifecycle (\mref{mLifecycle}):} the instructions for
+  \texttt{recordGroundTruth} and \texttt{advancePhase}.
+\item \textbf{Ground Truth Verifier (\mref{mGroundTruthVerifier}):} the type
+  \texttt{GroundTruthReport}.
+\item \textbf{Provider Registry (\mref{mRegistry}):} the type
+  \texttt{GroundTruthSource}.
+\end{itemize}
+
+The routine names above are the interface this MIS assumes from the other
+modules.
+
+\subsection{Syntax}
+
+\subsubsection{Exported Constants}
+\begin{itemize}
+\item \texttt{RETRY\_INTERVAL}: Duration -- the time between attempts to obtain
+  a ground truth that the source has not yet reported or that could not be
+  confirmed. To be determined.
+\end{itemize}
+
+\subsubsection{Exported Types}
+\begin{itemize}
+\item \texttt{WaitingRequest} = (\texttt{requestId}: RequestId,
+  \texttt{source}: GroundTruthSource, \texttt{resolutionTime},
+  \texttt{deadline}, \texttt{nextAttempt}: Timestamp)
+\end{itemize}
+
+\subsubsection{Exported Access Programs}
+
+\begin{center}
+\begin{tabular}{p{3.4cm} p{2.4cm} p{4.2cm} p{4.6cm}}
+\hline
+\textbf{Name} & \textbf{In} & \textbf{Out} & \textbf{\seqsplit{Exceptions}} \\
+\hline
+init & - & - & \seqsplit{NetworkUnavailableError} \\
+\hline
+\seqsplit{processDue} & - & - & - \\
+\hline
+\seqsplit{waitingRequests} & - & seq of \seqsplit{WaitingRequest} & - \\
+\hline
+\end{tabular}
+\end{center}
+
+\subsection{Semantics}
+
+\subsubsection{State Variables}
+
+\begin{itemize}
+\item \texttt{waiting}: RequestId $\rightarrow$ WaitingRequest $\cup$
+  \{$\bot$\} -- the requests this module is obtaining a ground truth for
+\end{itemize}
+
+\subsubsection{Environment Variables}
+
+\begin{itemize}
+\item \texttt{GroundTruthSources}: (GroundTruthSource $\times$ Timestamp)
+  $\rightarrow$ SourceResponse $\cup$ \{$\bot$\} -- the third-party
+  sources, outside \progname{}. A \texttt{SourceResponse} is a value together
+  with whatever shows where it came from, such as the source's digital
+  signature. Its representation depends on the source and is hidden by this
+  module. $\bot$ means the source has not yet reported the value or cannot be
+  reached.
+\item \texttt{BlockchainNetwork}: the blockchain, which accepts transactions
+  and reports their outcome
+\item \texttt{RelayAccount}: the account that signs, and pays the network fee
+  for, the transactions this module sends. The on-chain program accepts ground
+  truth only from this account. Its signing credential is stored and used only
+  by this module and is protected from unauthorized access
+  (\nfrref{NFR_RelayKeyProtection}).
+\item \texttt{Clock}: Timestamp -- the current time
+\end{itemize}
+
+\subsubsection{State Invariant}
+
+For every entry $w$ in \texttt{waiting}, $w.\texttt{nextAttempt} \ge
+w.\texttt{resolutionTime}$. This is true after \texttt{init}, and every access
+program keeps it true.
+
+\subsubsection{Assumptions}
+
+\begin{itemize}
+\item \texttt{init} is called once, before the other access programs.
+\item \texttt{processDue} is called at least once every
+  \texttt{RETRY\_INTERVAL}, for example by a scheduler.
+\item \texttt{RelayAccount} is the relay that the Ground Truth Verifier
+  authorizes. If the DAIIM team authorizes a different account with
+  \texttt{setRelay}, for example because a credential was leaked, it also
+  changes \texttt{RelayAccount}. Until the two match, every value this module
+  submits is rejected.
+\item Each source reports correct values. This module confirms where a value
+  came from, not whether it is correct.
+\item \texttt{RelayAccount} holds enough network currency to pay its fees.
+\item All communication with the blockchain uses TLS (\ref{SA_TLS}).
+\end{itemize}
+
+\subsubsection{Access Routine Semantics}
+
+\noindent \texttt{init}():
+\begin{itemize}
+\item transition: \texttt{waiting} := an entry for each request from
+  \texttt{listAwaitingGroundTruth}, made with \texttt{entry}.
+\item exception: \textit{exc} := (the blockchain cannot be reached
+  $\Rightarrow$ NetworkUnavailableError)
+\end{itemize}
+
+\noindent \texttt{processDue}():
+\begin{itemize}
+\item transition: First, \texttt{waiting} is brought up to date with
+  \texttt{listAwaitingGroundTruth}: an entry is added, with \texttt{entry},
+  for each request not yet in \texttt{waiting}, and each request no longer
+  awaiting its ground truth is removed. Then, for each entry $w$ with
+  \texttt{Clock} $\ge$ $w.\texttt{nextAttempt}$:
+  \begin{itemize}
+  \item If \texttt{Clock} $\ge$ $w.\texttt{deadline}$: \texttt{send} the
+    instruction \texttt{advancePhase}($w.\texttt{requestId}$), which records
+    the ground truth as unavailable (\rref{FR_GroundTruthMissing}).
+  \item Otherwise, let \textit{response} :=
+    \texttt{GroundTruthSources}[$w.\texttt{source}$,
+    $w.\texttt{resolutionTime}$] and $G$ :=
+    \texttt{confirm}($w.\texttt{source}$, $w.\texttt{resolutionTime}$,
+    \textit{response}). If $G \neq \bot$, \texttt{send} the instructions
+    \texttt{recordGroundTruth}($w.\texttt{requestId}$, \textit{report}), where
+    \textit{report}.\texttt{value} = $G$, and
+    \texttt{advancePhase}($w.\texttt{requestId}$) together
+    (\rref{FR_GroundTruthRetrieval}, \rref{FR_GroundTruthSourceCheck}).
+  \item If $G = \bot$, or the transaction is not confirmed,
+    $w.\texttt{nextAttempt}$ := \texttt{Clock} + \texttt{RETRY\_INTERVAL}, so
+    retrieval is tried again until the deadline. A response that could not be
+    confirmed is discarded.
+  \end{itemize}
+  A request leaves \texttt{waiting} at a later call, once the blockchain shows
+  it is no longer awaiting its ground truth. This includes a request whose
+  ground truth became unavailable because another party called
+  \texttt{advancePhase} after the deadline.
+\item exception: none. A failure to reach a source or the blockchain leads to
+  another attempt, not an exception.
+\end{itemize}
+
+\noindent \texttt{waitingRequests}():
+\begin{itemize}
+\item output: \textit{out} := the entries of \texttt{waiting}, earliest
+  \texttt{nextAttempt} first
+\end{itemize}
+
+\subsubsection{Local Functions}
+
+\begin{itemize}
+\item \texttt{entry}(info): WaitingRequest -- for a \texttt{RequestInfo}
+  \texttt{info}, the entry with its request, the \texttt{groundTruthSource}
+  of its task from \texttt{getTask}, its resolution time and ground truth
+  deadline, and \texttt{nextAttempt} := its resolution time.
+\item \texttt{confirm}(s, t, response): $\mathbb{R}$ $\cup$ \{$\bot$\} -- the
+  value in \texttt{response} if it was reported by the source \texttt{s} for
+  the observation at time \texttt{t}, and $\bot$ otherwise, including when
+  \texttt{response} is $\bot$ (\rref{FR_GroundTruthSourceCheck}). How this is
+  checked depends on the source, and is to be filled in once the ground truth
+  sources are chosen.
+\item \texttt{send}(instructions): $\mathbb{B}$ -- signs the instructions with
+  \texttt{RelayAccount}, submits them to \texttt{BlockchainNetwork} as one
+  transaction, and returns whether the transaction was confirmed.
+\end{itemize}
+
+\newpage
+
 \bibliographystyle {plainnat}
 \bibliography {../../../refs/References}
 
@@ -3237,6 +3853,13 @@ here, as was done in the MG.}
   concept, and what happens to a provider's stake when it falls below
   \texttt{MINIMUM\_PROVIDER\_STAKE}. The team decided how each was handled in
   the MIS.
+\item \textbf{Ground truth update (December 20):} After the SRS changed
+  reputation updates to use third-party ground truth, the tool was given the
+  updated SRS and Module Guide and drafted the changes to the affected
+  modules and the new Ground Truth Verifier and Ground Truth Relay sections.
+  After the team decided that the relay would verify the source off-chain, the
+  tool revised those two sections and the parts of the Provider Registry and
+  Request Lifecycle that depend on them.
 \item \textbf{Appendices:} The tool drafted this disclosure and a first draft of
   the team's reflection answers, which were then edited.
 \end{itemize}

@@ -60,6 +60,7 @@ November 14 & 1.0 & Added module decomposition, list of acronyms and gen AI disc
 November 15 & 1.0 & Added section 6,8 and 9\\
 November 17 & 1.0 & Corrected merged MG content\\
 November 18 & 1.0 & Added User Interface section \\
+December 20 & 1.1 & Updated the design so that provider reputation is judged against ground truth from a third-party source instead of the aggregated result: added the Ground Truth Verifier and Ground Truth Relay modules, new anticipated changes and an unlikely change, and updated the affected modules, traceability matrices, use hierarchy, and user interface sections to match the SRS's ground truth requirements. The Ground Truth Relay confirms that each value came from the task's source, and the Ground Truth Verifier accepts ground truth only from the authorized relay\\
 
 \end{tabularx}
 
@@ -90,10 +91,15 @@ Commit--reveal & A protocol in which a provider commits to a prediction before r
 DAIIM & Decentralized Artificial Intelligence Inference Marketplace.\\
 Escrow & Tokens held under program control until payment or stake obligations are resolved.\\
 FR & Functional Requirement in the SRS.\\
+Ground truth & The true, observed value that a prediction estimates. For DAIIM's tasks it becomes known only after the request's predictions are made, and DAIIM receives it from a third-party source.\\
+Ground-truth source & The third party that publishes the ground truth for a task's requests. It is external to DAIIM, each task identifies its own, and the specific sources are chosen during implementation.\\
+Ground truth deadline & The latest time at which DAIIM records the ground truth for a request: its resolution time plus a protocol-wide waiting period. After it, the ground truth is recorded as unavailable.\\
 M & Module identifier in this guide.\\
 MIS & Module Interface Specification.\\
 NFR & Non-Functional Requirement in the SRS.\\
 Off-chain & Executed or stored outside the blockchain.\\
+Resolution & The step in which a request's provider reputations are updated and its rewards are distributed, after its ground truth is recorded or its ground truth deadline passes.\\
+Resolution time & The time at which a request's ground truth is expected to become available: the request's creation time plus its task's resolution delay.\\
 On-chain & Executed or stored on the blockchain.\\
 OS & Operating System.\\
 SA & Safety requirement in the SRS.\\
@@ -121,7 +127,7 @@ Wallet & Software that manages signing credentials for a blockchain address and 
 \section{Introduction}
 
 Decomposing a system into modules is a commonly accepted approach to developing software. A module is a work assignment for a programmer or programming team~\citep{ParnasEtAl1984}. We advocate a decomposition based on the principle of information hiding~\citep{Parnas1972a}. This principle supports design for change, because the ``secrets'' that each module hides represent likely future changes. Design for change is particularly valuable in software development, where modifications are frequent, especially during initial development as the solution space is explored.
-The system described in this document is the Decentralized Artificial Intelligence Inference Marketplace (DAIIM), a web-based platform where users define inference tasks, submit requests, and receive results aggregated from independent providers. An on-chain program records tasks and provider registrations, governs each request’s acceptance and commit–reveal phases, and applies the rules for aggregation, stakes, penalties, reputation, and rewards. Off-chain components support user and provider interactions by managing profiles and wallets, preparing transactions, storing and protecting request inputs, and reading on-chain state.
+The system described in this document is the Decentralized Artificial Intelligence Inference Marketplace (DAIIM), a web-based platform where users define inference tasks, submit requests, and receive results aggregated from independent providers. DAIIM supports prediction tasks whose ground truth becomes known some time after a request is made, such as the price of a stock or the weather one week ahead. An on-chain program records tasks and provider registrations, governs each request’s acceptance and commit–reveal phases, and applies the rules for aggregation, stakes, penalties, reputation, and rewards. A provider's reputation is not judged by how close their prediction is to the aggregated result. Instead, once a third-party source publishes the ground truth for a request, the off-chain application retrieves it, confirms that it came from the task's source, and submits it to the on-chain program, which checks that the authorized relay submitted it, records it, and updates each provider's reputation according to how close their prediction was to the ground truth. Off-chain components support user and provider interactions by managing profiles and wallets, preparing transactions, storing and protecting request inputs, reading on-chain state, and relaying ground truth from third-party sources.
 Our design follows the rules laid out by \citet{ParnasEtAl1984}, as follows:
 \begin{itemize}
 \item System details that are likely to change independently should be the secrets of separate modules.
@@ -149,7 +155,7 @@ Anticipated changes are changes to requirements, design decisions, or implementa
 
 \item[\refstepcounter{acnum} \actheacnum \label{acActionPreflight}:] The preliminary checks and error feedback for proposed marketplace actions, such as creating tasks or requests and registering providers, may change.
 
-\item[\refstepcounter{acnum} \actheacnum \label{acRequestLifecycle}:] The lifecycle and control flow of an inference request, including the phases, deadlines, commitment-reveal rules, and cancellation conditions may be revised.
+\item[\refstepcounter{acnum} \actheacnum \label{acRequestLifecycle}:] The lifecycle and control flow of an inference request, including the phases, deadlines, commitment-reveal rules, how long a request waits for its ground truth, and cancellation conditions may be revised.
 
 \item[\refstepcounter{acnum} \actheacnum \label{acAggregation}:] The algorithm used to combine provider predictions may change.
 
@@ -157,7 +163,7 @@ Anticipated changes are changes to requirements, design decisions, or implementa
 
 \item[\refstepcounter{acnum} \actheacnum \label{acPenalties}:] The conditions and amounts for slashing provider stake may change as the system's incentives are evaluated.
 
-\item[\refstepcounter{acnum} \actheacnum \label{acReputation}:] The formula for deciding how much a provider's reputation should change after an inference request may be updated.
+\item[\refstepcounter{acnum} \actheacnum \label{acReputation}:] The formula for deciding how much a provider's reputation should change, based on how close the provider's prediction was to the request's ground truth, may be updated.
 
 \item[\refstepcounter{acnum} \actheacnum \label{acTokenOperations}:] The mechanisms used for token transfers, minting, and burning may change.
 
@@ -183,6 +189,10 @@ Anticipated changes are changes to requirements, design decisions, or implementa
 
 \item[\refstepcounter{acnum} \actheacnum \label{acProviderInterface}:] The user interface through which providers register for tasks, inspect their registrations, reputation, stakes, and rewards may change.
 
+\item[\refstepcounter{acnum} \actheacnum \label{acGroundTruthVerification}:] The way the on-chain program identifies the authorized Ground Truth Relay and checks that a ground truth value was submitted by it may change. It may later change to check values from the sources directly, so that the relay no longer needs to be trusted, to combine values from several sources, or to allow disputes before reputations are updated (\lcref{LC_groundTruthSource}).
+
+\item[\refstepcounter{acnum} \actheacnum \label{acGroundTruthRetrieval}:] The way the off-chain application obtains ground truth from each task's third-party source and confirms that a value came from that source, including the source's interface, how often retrieval is retried, and how the relay's credential is stored and used, may change.
+
 \end{description}
 
 \subsection{Unlikely Changes} \label{SecUchange}
@@ -199,6 +209,8 @@ Although the system should accommodate anticipated changes, certain fundamental 
 
 \item[\refstepcounter{ucnum} \uctheucnum \label{ucTokenEconomy}:] Requester payments, provider stakes, penalties, and rewards remain token-based. Removing tokens would change the marketplace's participation and settlement mechanisms.
 
+\item[\refstepcounter{ucnum} \uctheucnum \label{ucGroundTruthScope}:] DAIIM supports only tasks whose ground truth becomes available from a third-party source after a request's predictions are made, and provider reputation is judged against that ground truth. Supporting tasks whose ground truth is never observed would require judging providers another way, such as against the aggregated result, and would change how reputation is updated and when requests are settled.
+
 \end{description}
 
 
@@ -206,7 +218,11 @@ Although the system should accommodate anticipated changes, certain fundamental 
 
 This section provides an overview of the module design. Table \ref{TblMH}
 groups the leaf modules by the decisions they hide. The Model is implemented
-by inference providers rather than by DAIIM.
+by inference providers rather than by DAIIM. Similarly, ground truth is
+published by a third-party source outside DAIIM. The Ground Truth Relay hides
+how values are obtained from each source and confirmed to come from it, and the
+Ground Truth Verifier hides how the on-chain program recognizes values
+submitted by the authorized relay.
 
 \begin{description}
 
@@ -248,6 +264,10 @@ by inference providers rather than by DAIIM.
 
 \item [\refstepcounter{mnum} \mthemnum \label{mProviderSetup}:] Provider Setup
 
+\item [\refstepcounter{mnum} \mthemnum \label{mGroundTruthVerifier}:] Ground Truth Verifier
+
+\item [\refstepcounter{mnum} \mthemnum \label{mGroundTruthRelay}:] Ground Truth Relay
+
 \end{description}
 
 \begin{table}[ht!]
@@ -275,12 +295,14 @@ Behaviour-Hiding & \mref{mRegistry}: Provider Registry \\
 & \mref{mParticipation}: Participation Client \\
 \midrule
 Software Decision & \mref{mToken}: Token Manager \\
+& \mref{mGroundTruthVerifier}: Ground Truth Verifier \\
 & \mref{mUserInfo}: User Information \\
 & \mref{mChain}: Chain Observer \\
 & \mref{mTransaction}: Transaction Manager \\
 & \mref{mProviderSetup}: Provider Setup \\
 & \mref{mListener}: Request Listener \\
 & \mref{mModel}: Model (provided externally) \\
+& \mref{mGroundTruthRelay}: Ground Truth Relay \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -303,13 +325,18 @@ traceability relationships are summarized in Table~\ref{TblRT}.
     registration for individual inference tasks. It maintains provider
     eligibility, registration status, and task-specific staking
     requirements to ensure that only eligible providers can participate
-    in inference requests.
+    in inference requests. It also stores each task's ground truth source
+    and resolution delay (\rref{FR_TaskGroundTruth},
+    \rref{FR_TaskResolutionDelay}) and rejects a resolution delay that is
+    not longer than the acceptance, commit, and reveal periods
+    (\rref{FR_ResolutionDelayFloor}).
 
 
     \item \textbf{Marketplace Action Preflight (\mref{mActionPreflight}):}
     To support \rref{FR_InferenceTaskCreation},
     \rref{FR_InferenceTaskDefinition},
     \rref{FR_MinimumProvidersFloor},
+    \rref{FR_ResolutionDelayFloor},
     \rref{FR_RequestValidation},
     \rref{FR_InferenceTaskRegistration},
     \ref{SA_BalanceCheck}, and
@@ -335,12 +362,22 @@ traceability relationships are summarized in Table~\ref{TblRT}.
     \rref{FR_ProtocolCommitPeriod},
     \rref{FR_ProtocolRevealPeriod},
     \rref{FR_PredictionPhaseStart},
-    \rref{FR_PredictionPhaseEnd}, and
-    \rref{FR_MinimumPredictions}, this module manages the state and
+    \rref{FR_PredictionPhaseEnd},
+    \rref{FR_MinimumPredictions},
+    \rref{FR_StakeReservationRelease},
+    \rref{FR_AwaitingGroundTruth},
+    \rref{FR_OneGroundTruth}, and
+    \rref{FR_GroundTruthMissing}, this module manages the state and
     progression of inference requests. It implements the request state
     machine, enforces phase deadlines, records provider participation,
     validates commitments and reveals, and determines when a request
-    can proceed or must be cancelled.
+    can proceed or must be cancelled. Once the final result is stored,
+    it releases the request's stake reservations and keeps the request
+    in Awaiting Ground Truth. It records the request's ground truth at
+    most once, after the Ground Truth Verifier has checked it, or records
+    the ground truth as unavailable if the ground truth deadline passes
+    first. It then resolves the request by having provider reputations
+    updated and rewards distributed.
 
     \item \textbf{Prediction Aggregator (\mref{mAggregator}):}
     To satisfy \rref{FR_PredictionAggregation} and
@@ -348,16 +385,22 @@ traceability relationships are summarized in Table~\ref{TblRT}.
     submitted by participating providers into a final result. It
     encapsulates the aggregation algorithm and calculates the result
     spread so that the aggregated prediction and the degree of
-    disagreement between providers can be reported.
+    disagreement between providers can be reported. The aggregated
+    result is delivered to the requester as soon as it is calculated,
+    but it is not used to judge providers; reputation is judged
+    against the ground truth instead.
 
     \item \textbf{Rewards Calculator (\mref{mRewards}):}
     To satisfy \rref{FR_DistributeRewards},
+    \rref{FR_GroundTruthMissingRewards},
     \rref{FR_RewardTransferFailure}, and
     \rref{FR_PendingTransferRetry}, this module determines provider
     reward eligibility and calculates the rewards allocated to
-    participating providers. It applies the reward distribution rules
-    using the relevant prediction and provider performance information.
-    Token transfers themselves are handled by the Token Manager.
+    participating providers when a request is resolved. If the ground
+    truth was recorded, rewards depend on each provider's reputation
+    change and updated reputation. If it was recorded as unavailable,
+    rewards are shared in proportion to the providers' aggregation
+    weights. Token transfers themselves are handled by the Token Manager.
 
     \item \textbf{Penalty Enforcer (\mref{mPenalty}):}
     To satisfy \rref{FR_InferenceProviderSlashing},
@@ -370,11 +413,15 @@ traceability relationships are summarized in Table~\ref{TblRT}.
     penalty rules through the on-chain program.
 
     \item \textbf{Reputation Handler (\mref{mReputation}):}
-    To satisfy \rref{FR_UpdateProviderReputations} and
-    \rref{FR_ReputationRange}, this module manages provider reputation
-    values and the rules used to update them. It evaluates provider
-    performance based on the applicable reputation calculation method
-    and ensures that reputation values remain within the specified
+    To satisfy \rref{FR_UpdateProviderReputations},
+    \rref{FR_ReputationRange},
+    \nfrref{NFR_GroundTruthReputationUpdate}, and
+    \nfrref{NFR_AccurateMinority}, this module manages provider reputation
+    values and the rules used to update them. It compares each included
+    provider's prediction with the ground truth recorded for the
+    request, rather than with the aggregated result, so that a change in
+    reputation reflects whether the prediction was actually accurate. It
+    also ensures that reputation values remain within the specified
     range.
 
     \item \textbf{Request Input Manager (\mref{mInput}):}
@@ -392,21 +439,27 @@ traceability relationships are summarized in Table~\ref{TblRT}.
     \rref{FR_TaskBrowsing},
     \rref{FR_InferenceTaskCreation},
     \rref{FR_RequestSubmission},
-    \rref{FR_FinalResultDelivery}, and
-    \rref{FR_RequestHistory}, this module provides the web interface
+    \rref{FR_FinalResultDelivery},
+    \rref{FR_RequestHistory},
+    \rref{FR_GroundTruthResultDelivery}, and
+    \rref{FR_TaskAccuracy}, this module provides the web interface
     through which requesters interact with the marketplace. It allows
     users to browse available tasks, create tasks, submit inference
     requests, view their request history, and access completed results.
-    It also presents relevant transaction information and feedback
-    from preliminary action checks.
+    It shows each request's resolution time and, once the ground truth
+    is recorded, the ground truth and its difference from the aggregated
+    result, and it shows each task's accuracy. It also presents relevant
+    transaction information and feedback from preliminary action checks.
 
     \item \textbf{Provider Interface (\mref{mProviderUI}):}
     To satisfy \rref{FR_ProviderDashboard} and the requirements related
     to provider registration and participation, this module provides
     the web interface through which providers interact with DAIIM.
     It allows providers to view their registrations, stakes, reputation,
-    rewards, and relevant inference requests, as well as access the
-    functionality needed to manage their participation.
+    rewards, and relevant inference requests, including requests whose
+    predictions are waiting for ground truth before reputation and
+    rewards are applied, as well as access the functionality needed to
+    manage their participation.
 
     \item \textbf{Request Listener (\mref{mListener}):}
     To support \rref{FR_RequestBroadcast} and
@@ -461,9 +514,12 @@ traceability relationships are summarized in Table~\ref{TblRT}.
 
     \item \textbf{Chain Observer (\mref{mChain}):}
     To support \rref{FR_OnChainRecords},
-    \rref{FR_TransactionStatus}, and
-    \rref{FR_TransactionVerification}, this module monitors blockchain
+    \rref{FR_TransactionStatus},
+    \rref{FR_TransactionVerification}, and
+    \rref{FR_TaskAccuracy}, this module monitors blockchain
     activity and retrieves transaction and account information. It
+    also summarizes the recorded results and ground truth of a task's
+    requests into the task's accuracy figures. It
     provides the off-chain application with information about on-chain
     state changes and transaction outcomes without being responsible
     for initiating transactions.
@@ -481,11 +537,45 @@ traceability relationships are summarized in Table~\ref{TblRT}.
     performs preliminary checks on the proposed marketplace action
     before transaction preparation.
 
+    \item \textbf{Ground Truth Verifier (\mref{mGroundTruthVerifier}):}
+    To satisfy \rref{FR_GroundTruthVerification} and
+    \rref{FR_GroundTruthRelayAuthority}, this module stores the identity
+    of the authorized Ground Truth Relay, allows only the DAIIM team to
+    change it, and checks, in the on-chain program, that a submitted
+    ground truth value was submitted by that relay. It hides how the
+    relay is identified and how its submissions are authenticated, so
+    this can change, for example to checking values from the sources
+    directly (\lcref{LC_groundTruthSource}), without changing the
+    Request Lifecycle or the Reputation Handler. Because the on-chain
+    program accepts ground truth only from the authorized relay,
+    providers and other users cannot submit false values. The relay
+    itself is trusted to report each source's value faithfully, as the
+    SRS records.
+
+    \item \textbf{Ground Truth Relay (\mref{mGroundTruthRelay}):}
+    To satisfy \rref{FR_GroundTruthRetrieval},
+    \rref{FR_GroundTruthSourceCheck}, and
+    \nfrref{NFR_RelayKeyProtection}, and to support
+    \rref{FR_GroundTruthMissing}, this module finds requests whose
+    resolution time has passed, obtains each request's ground truth from
+    the task's source, confirms that the value was reported by that
+    source for the request's resolution time, and submits it to the
+    on-chain program with the relay's credential, trying again until the
+    ground truth deadline. It discards any value it cannot confirm. Once
+    a deadline passes without a recorded ground truth, it asks the
+    on-chain program to record the ground truth as unavailable. It hides
+    how each source is contacted and authenticated, how often retrieval
+    is retried, and how the relay's credential is stored and used.
+
 \end{itemize}
 
 The Model module is included in the requirements-to-design discussion because
 it participates in satisfying the requirement of providing inferences, but its
-implementation is external to DAIIM.
+implementation is external to DAIIM. Ground-truth sources are also external to
+DAIIM, but they are not listed as modules, because they are existing
+third-party services that DAIIM adapts to rather than components built to a
+DAIIM interface. The Ground Truth Relay hides them from the rest of the
+system.
 
 \section{Module Decomposition} \label{SecMD}
 
@@ -531,7 +621,8 @@ to be implemented.
 \begin{description}
 \item[Secrets:] The representation and curation rules of the on-chain task
   and provider registry.
-\item[Services:] Creates and retrieves task definitions. Records per-task
+\item[Services:] Creates and retrieves task definitions, including each
+  task's ground truth source and resolution delay. Records per-task
   provider registrations, reputation, and stake. Determines whether providers may join or remain listed.
 \item[Implemented By:] \progname{} on-chain program
 \item[Type of Module:] Abstract Data Type
@@ -552,9 +643,11 @@ to be implemented.
 
 \begin{description}
 \item[Secrets:] The request records, state machine, deadlines, and rules for
-  commitments and reveals.
+  commitments, reveals, and waiting for ground truth.
 \item[Services:] Creates inference requests. Records provider acceptances,
-  commitments, and reveals. Advances request phases.
+  commitments, reveals, and the request's verified ground truth. Advances
+  request phases, including resolving the request once its ground truth
+  is recorded or its ground truth deadline passes.
 \item[Implemented By:] \progname{} on-chain program
 \item[Type of Module:] Abstract Data Type
 \end{description}
@@ -563,8 +656,8 @@ to be implemented.
 
 \begin{description}
 \item[Secrets:] The prediction aggregation algorithm.
-\item[Services:] Calculates an aggregate prediction from valid predictions
-  and provider reputations.
+\item[Services:] Calculates an aggregate prediction and the aggregation
+  weights from valid predictions and provider reputations.
 \item[Implemented By:] \progname{} on-chain program
 \item[Type of Module:] Library
 \end{description}
@@ -574,7 +667,8 @@ to be implemented.
 \begin{description}
 \item[Secrets:] The reward calculation algorithm and eligibility criteria.
 \item[Services:] Determines which providers are eligible for a request's
-  rewards. Calculates each eligible provider's share of the rewards.
+  rewards, both when its ground truth was recorded and when it was
+  unavailable. Calculates each eligible provider's share of the rewards.
 \item[Implemented By:] \progname{} on-chain program
 \item[Type of Module:] Library
 \end{description}
@@ -592,9 +686,10 @@ to be implemented.
 \subsubsection{Reputation Handler (\mref{mReputation})}
 
 \begin{description}
-\item[Secrets:] The provider reputation update formula.
-\item[Services:] Calculates a provider's reputation change from their
-  performance in a request.
+\item[Secrets:] The provider reputation update formula, which measures how
+  close each prediction was to the request's ground truth.
+\item[Services:] Calculates a provider's reputation change from how close
+  their prediction was to the request's ground truth.
 \item[Implemented By:] \progname{} on-chain program
 \item[Type of Module:] Library
 \end{description}
@@ -613,8 +708,10 @@ to be implemented.
 
 \begin{description}
 \item[Secrets:] The view of the user interface presented to requesters.
-\item[Services:] Displays available tasks. Allows requesters to create tasks
-  and submit inference requests. Displays request status, results, and history.
+\item[Services:] Displays available tasks and their accuracy. Allows
+  requesters to create tasks and submit inference requests. Displays request
+  status, results, resolution times, ground truth once recorded, and
+  history.
 \item[Implemented By:] \progname{} frontend
 \item[Type of Module:] Abstract Object
 \end{description}
@@ -625,7 +722,7 @@ to be implemented.
 \item[Secrets:] The view of the user interface presented to providers.
 \item[Services:] Displays available tasks and provider registrations. Allows
   providers to register for and unregister from tasks. Displays their stake,
-  reputation, and rewards.
+  reputation, and rewards, and the requests still waiting for ground truth.
 \item[Implemented By:] \progname{} frontend
 \item[Type of Module:] Abstract Object
 \end{description}
@@ -675,6 +772,20 @@ to be implemented.
 \item[Type of Module:] Library
 \end{description}
 
+\subsubsection{Ground Truth Verifier (\mref{mGroundTruthVerifier})}
+
+\begin{description}
+\item[Secrets:] How the authorized Ground Truth Relay is identified, and
+  how the on-chain program checks that a ground truth value was submitted by
+  it.
+\item[Services:] Stores the identity of the authorized Ground Truth Relay
+  and allows only the DAIIM team to change it. Checks that a submitted ground
+  truth report was submitted by the authorized relay, and returns the
+  submitted value.
+\item[Implemented By:] \progname{} on-chain program
+\item[Type of Module:] Abstract Object
+\end{description}
+
 \subsubsection{User Information (\mref{mUserInfo})}
 
 \begin{description}
@@ -691,7 +802,8 @@ to be implemented.
 \item[Secrets:] The method for reading blockchain data and detecting changes.
 \item[Services:] Reads account and transaction information. Maintains
   subscriptions to relevant accounts. Reports state changes and transaction
-  outcomes.
+  outcomes. Summarizes each task's recorded results and ground truth into
+  accuracy figures.
 \item[Implemented By:] \progname{} off-chain application
 \item[Type of Module:] Abstract Object
 \end{description}
@@ -735,6 +847,23 @@ to be implemented.
 \item[Services:] Generates a prediction for a given request using the input data.
 \item[Implemented By:] Inference provider
 \item[Type of Module:] Abstract Data Type
+\end{description}
+
+\subsubsection{Ground Truth Relay (\mref{mGroundTruthRelay})}
+
+\begin{description}
+\item[Secrets:] How ground truth is obtained from each task's third-party
+  source and confirmed to come from that source, when retrieval is retried,
+  and how the relay's credential is stored and used.
+\item[Services:] Finds requests whose resolution time has passed. Obtains
+  each request's ground truth from the task's source, confirms that it came
+  from that source, and submits it to the on-chain program with the relay's
+  credential, retrying until the ground truth deadline. Discards values it
+  cannot confirm. Asks the
+  on-chain program to record the ground truth as unavailable once the
+  deadline passes.
+\item[Implemented By:] \progname{} off-chain application
+\item[Type of Module:] Abstract Object
 \end{description}
 
 \section{Traceability Matrix} \label{SecTM}
@@ -797,6 +926,16 @@ change.
 \mref{mLifecycle}, \mref{mTransaction} \\
 \hline
 
+\rref{FR_TaskGroundTruth}
+& \mref{mRequesterUI}, \mref{mActionPreflight}, \mref{mRegistry},
+\mref{mGroundTruthRelay}, \mref{mTransaction} \\
+\hline
+
+\rref{FR_TaskResolutionDelay}, \rref{FR_ResolutionDelayFloor}
+& \mref{mRequesterUI}, \mref{mActionPreflight}, \mref{mRegistry},
+\mref{mLifecycle}, \mref{mTransaction} \\
+\hline
+
 % ---------------- Provider registration and staking ----------------
 \rref{FR_InferenceTaskRegistration},
 \rref{FR_InferenceTaskRegistrationStaking}
@@ -807,7 +946,7 @@ change.
 \rref{FR_ProviderWillingUnregistration},
 \rref{FR_ProviderUnregistrationStakeReturn}
 & \mref{mProviderUI}, \mref{mActionPreflight}, \mref{mRegistry},
-\mref{mToken}, \mref{mTransaction} \\
+\mref{mLifecycle}, \mref{mToken}, \mref{mTransaction} \\
 \hline
 
 \rref{FR_ProviderMinimumStakeUnregistration}
@@ -816,7 +955,7 @@ change.
 
 \rref{FR_ProviderDashboard}
 & \mref{mProviderUI}, \mref{mUserInfo}, \mref{mRegistry}, \mref{mChain},
-\mref{mProviderSetup} \\
+\mref{mLifecycle}, \mref{mProviderSetup} \\
 \hline
 
 % ---------------- Inference requests ----------------
@@ -874,8 +1013,43 @@ change.
 & \mref{mRequesterUI}, \mref{mUserInfo}, \mref{mChain}, \mref{mLifecycle} \\
 \hline
 
+% ---------------- Ground truth and resolution ----------------
+\rref{FR_AwaitingGroundTruth}, \rref{FR_OneGroundTruth}
+& \mref{mLifecycle} \\
+\hline
+
+\rref{FR_GroundTruthRetrieval}, \rref{FR_GroundTruthSourceCheck}
+& \mref{mGroundTruthRelay}, \mref{mChain}, \mref{mLifecycle} \\
+\hline
+
+\rref{FR_GroundTruthVerification}, \rref{FR_GroundTruthRelayAuthority}
+& \mref{mGroundTruthVerifier}, \mref{mLifecycle}, \mref{mRegistry} \\
+\hline
+
+\rref{FR_GroundTruthResultDelivery}
+& \mref{mRequesterUI}, \mref{mChain}, \mref{mLifecycle} \\
+\hline
+
+\rref{FR_GroundTruthMissing}
+& \mref{mLifecycle}, \mref{mGroundTruthRelay}, \mref{mChain},
+\mref{mRequesterUI}, \mref{mProviderUI} \\
+\hline
+
+\rref{FR_GroundTruthMissingRewards}
+& \mref{mRewards}, \mref{mLifecycle}, \mref{mRegistry}, \mref{mToken} \\
+\hline
+
+\rref{FR_TaskAccuracy}
+& \mref{mChain}, \mref{mRequesterUI}, \mref{mProviderUI} \\
+\hline
+
 % ---------------- Reputation and rewards ----------------
-\rref{FR_UpdateProviderReputations}, \rref{FR_ReputationRange}
+\rref{FR_UpdateProviderReputations}
+& \mref{mReputation}, \mref{mAggregator}, \mref{mRegistry},
+\mref{mLifecycle} \\
+\hline
+
+\rref{FR_ReputationRange}
 & \mref{mReputation}, \mref{mRegistry}, \mref{mLifecycle} \\
 \hline
 
@@ -964,6 +1138,14 @@ change.
 \mref{mToken} \\
 \hline
 
+\nfrref{NFR_GroundTruthReputationUpdate}
+& \mref{mReputation}, \mref{mLifecycle} \\
+\hline
+
+\nfrref{NFR_AccurateMinority}
+& \mref{mReputation}, \mref{mAggregator}, \mref{mLifecycle} \\
+\hline
+
 \nfrref{NFR_Learnability}, \nfrref{NFR_TwoClickAccess},
 \nfrref{NFR_BrowserSupport}
 & \mref{mRequesterUI}, \mref{mProviderUI} \\
@@ -991,20 +1173,24 @@ change.
 & \mref{mParticipation} \\
 \hline
 
+\nfrref{NFR_RelayKeyProtection}
+& \mref{mGroundTruthRelay} \\
+\hline
+
 \nfrref{NFR_FinalState}
 & \mref{mLifecycle}, \mref{mRegistry}, \mref{mRewards}, \mref{mPenalty},
-\mref{mToken} \\
+\mref{mToken}, \mref{mGroundTruthRelay} \\
 \hline
 
 \nfrref{NFR_ConcurrentRequests}
 & \mref{mLifecycle}, \mref{mInput}, \mref{mChain}, \mref{mTransaction},
-\mref{mListener} \\
+\mref{mListener}, \mref{mGroundTruthRelay} \\
 \hline
 
 \ref{SA_TLS}
 & \mref{mInput}, \mref{mTransaction}, \mref{mChain}, \mref{mUserInfo},
 \mref{mListener}, \mref{mProviderSetup}, \mref{mParticipation},
-\mref{mRequesterUI}, \mref{mProviderUI} \\
+\mref{mRequesterUI}, \mref{mProviderUI}, \mref{mGroundTruthRelay} \\
 \hline
 
 \nfrref{NFR_CodingStandards}, \ref{SA_DependencyScan}
@@ -1068,6 +1254,10 @@ change.
 \hline
 \acref{acProviderInterface} & \mref{mProviderUI} \\
 \hline
+\acref{acGroundTruthVerification} & \mref{mGroundTruthVerifier} \\
+\hline
+\acref{acGroundTruthRetrieval} & \mref{mGroundTruthRelay} \\
+\hline
 
 \end{longtable}
 
@@ -1105,6 +1295,12 @@ change.
 \mref{mLifecycle} \\
 \hline
 
+\ucref{ucGroundTruthScope}
+& \mref{mGroundTruthVerifier}, \mref{mGroundTruthRelay},
+\mref{mReputation}, \mref{mLifecycle}, \mref{mRewards},
+\mref{mRequesterUI}, \mref{mProviderUI} \\
+\hline
+
 \end{tabularx}
 \end{table}
 
@@ -1115,6 +1311,17 @@ implementation of B. In Figure~\ref{FigUH}, an arrow points from the module
 that uses a service to the module that provides it. The diagram groups modules
 by the off-chain program, on-chain program, and provider SDK. Type-only and
 constant-only dependencies are listed in the MIS but omitted from this diagram.
+
+The two ground truth modules are used as follows. The Ground Truth Relay (\mref{mGroundTruthRelay}), in the
+off-chain program, uses the Chain Observer (\mref{mChain}) to find requests
+awaiting their ground truth and uses the Request Lifecycle (\mref{mLifecycle})
+to submit each value, with the relay's credential, or to record it as
+unavailable. The Request Lifecycle uses the Ground Truth Verifier
+(\mref{mGroundTruthVerifier}) to check that a submitted value came from the
+authorized relay, and then passes the recorded ground truth to the Reputation Handler
+(\mref{mReputation}) before calling the Rewards Calculator (\mref{mRewards}).
+The Ground Truth Verifier uses no other \progname{} module. The third-party
+sources that publish the ground truth are outside \progname{}.
 
 \begin{figure}[H]
 \centering
@@ -1202,9 +1409,22 @@ The following decisions shape the interface so far.
   as simple steps instead of blockchain phases (\nfrref{NFR_ProgressStatus}).
 \item \textbf{Keep features close to Home.} Every feature can be reached
   within two clicks of the home page (\nfrref{NFR_TwoClickAccess}).
+\item \textbf{Show the wait for the ground truth.} A requester receives the
+  result as soon as it is aggregated, but the request stays open until its
+  ground truth is published. The new request screen will show when the
+  ground truth is expected before the user pays, and the request progress
+  screen will show the wait as a plain-language step, such as ``Waiting for
+  the actual outcome''. Once the ground truth is recorded, the result screen
+  will show it beside the result, with the difference between them
+  (\rref{FR_GroundTruthResultDelivery}), and the task and marketplace screens
+  will show how accurate each task's past results were
+  (\rref{FR_TaskAccuracy}). These additions are not yet in the prototype.
 \item \textbf{Provider dashboard.} Providers will see their reputation, stake,
-  and rewards for each task, and any held rewards they can retry
-  (\rref{FR_ProviderDashboard}). This screen has not been designed yet.
+  and rewards for each task, any held rewards they can retry
+  (\rref{FR_ProviderDashboard}), and the resolution time of each accepted
+  request still waiting for its ground truth before their reputation and
+  rewards are updated.
+  This screen has not been designed yet.
 \end{itemize}
 
 \subsection{Planned Changes from the Cognitive Walkthrough}
@@ -1241,7 +1461,8 @@ This section is planned to be completed for Rev 0.
 \subsection{AI Tools Used}
 
 GPT-6 Sol was used to assist with drafting
-and reviewing this document.
+and reviewing this document. Claude Opus 5.5 (Anthropic), used through Claude
+Code, was used to draft the ground truth update.
 
 \subsection{How and Where Used}
 
@@ -1256,6 +1477,11 @@ and reviewing this document.
 \item \textbf{Connection Between Requirements and Design:} Reviewed the
   relationship between stated requirements and the proposed modules.
 \item \textbf{Traceability Matrix:} Drafted traceability matrix.
+\item \textbf{Ground truth update (December 20):} Claude Opus 5.5 was given
+  the updated SRS and drafted the changes for reputation based on third-party
+  ground truth, including the Ground Truth Verifier and Ground Truth Relay
+  modules, the later change to have the relay verify the source off-chain,
+  and the traceability rows for the new requirements.
 \item \textbf{Generative AI Use Disclosure:} Drafted and revised this
   disclosure of AI-assisted work and its verification.
 \end{itemize}
