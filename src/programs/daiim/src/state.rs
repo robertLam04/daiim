@@ -1,3 +1,4 @@
+use crate::constants::MAX_TASK_DESCRIPTION_LEN;
 use anchor_lang::prelude::*;
 
 #[derive(AnchorSerialize, AnchorDeserialize, InitSpace, Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,12 +21,30 @@ pub enum EvaluationMetric {
     Accuracy,
 }
 
+/// Global protocol configuration, stored at a singleton PDA using PROTOCOL_CONFIG_SEED.
+#[account]
+#[derive(InitSpace)]
+pub struct ProtocolConfig {
+    pub authority: Pubkey,
+    pub acceptance_period: i64,
+    pub commit_period: i64,
+    pub reveal_period: i64,
+    pub reputation_adjustment_factor: f64,
+    pub baseline_reputation: u64,
+    pub minimum_stake: u64,
+    pub exit_reputation_threshold_ratio: f64,
+    pub slash_fraction: f32,
+    pub repeat_offense_count: u32,
+    pub repeat_offense_window: u32,
+    pub bump: u8,
+}
+
 #[account]
 #[derive(InitSpace)]
 pub struct Task {
     pub id: u32,
     pub creator: Pubkey,
-    #[max_len(100)]
+    #[max_len(MAX_TASK_DESCRIPTION_LEN)]
     pub description: String,
     pub category: Category,
     pub evaluation_metric: EvaluationMetric,
@@ -89,6 +108,7 @@ pub struct ProviderParticipation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::constants::*;
 
     fn assert_account_space<T: AccountSerialize + Discriminator + Space>(account: &T) {
         let mut data = Vec::new();
@@ -98,10 +118,25 @@ mod tests {
 
     #[test]
     fn marketplace_accounts_fit_their_allocated_space() {
+        assert_account_space(&ProtocolConfig {
+            authority: Pubkey::new_unique(),
+            acceptance_period: DEFAULT_ACCEPTANCE_PERIOD,
+            commit_period: DEFAULT_COMMIT_PERIOD,
+            reveal_period: DEFAULT_REVEAL_PERIOD,
+            reputation_adjustment_factor: DEFAULT_REPUTATION_ADJUSTMENT_FACTOR,
+            baseline_reputation: DEFAULT_BASELINE_REPUTATION,
+            minimum_stake: DEFAULT_MINIMUM_STAKE,
+            exit_reputation_threshold_ratio: DEFAULT_EXIT_REPUTATION_THRESHOLD_RATIO,
+            slash_fraction: DEFAULT_SLASH_FRACTION,
+            repeat_offense_count: DEFAULT_REPEAT_OFFENSE_COUNT,
+            repeat_offense_window: DEFAULT_REPEAT_OFFENSE_WINDOW,
+            bump: 255,
+        });
+
         assert_account_space(&Task {
             id: 1,
             creator: Pubkey::new_unique(),
-            description: "a".repeat(100),
+            description: "a".repeat(MAX_TASK_DESCRIPTION_LEN as usize),
             category: Category::Regression,
             evaluation_metric: EvaluationMetric::Accuracy,
             min_providers: 2,
