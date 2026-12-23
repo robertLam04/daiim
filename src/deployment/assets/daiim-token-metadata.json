@@ -1,0 +1,7 @@
+{
+    "name": "DAIIM",
+    "symbol": "DAIIM",
+    "description": "DAIIM tokens are used for inference payments and provider staking within the daiim protocol.",
+    "image": "https://raw.githubusercontent.com/robertLam04/daiim/main/src/deployment/assets/daiim-logo.png",
+    "attributes": []
+}
