@@ -14,6 +14,14 @@ declare_id!("CzVgHcqvCLeMZzvj9w2kkCvwLuyBzqA1ruN8q1VqMETk");
 pub mod daiim {
     use super::*;
 
+    pub fn initialize_config(ctx: Context<InitializeConfig>) -> Result<()> {
+        instructions::initialize_config::handle_initialize_config(ctx)
+    }
+
+    pub fn update_config(ctx: Context<UpdateConfig>, params: UpdateConfigParams) -> Result<()> {
+        instructions::update_config::handle_update_config(ctx, params)
+    }
+
     pub fn create_task(
         ctx: Context<CreateTask>,
         task_id: u32,

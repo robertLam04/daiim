@@ -89,7 +89,7 @@ pub struct Request {
 impl Request {
     /// Account space for a request with room for the task's maximum provider count.
     pub fn space(max_providers: u32) -> usize {
-        Self::DISCRIMINATOR.len() + Self::INIT_SPACE + 32 * max_providers as usize
+        8 + Self::INIT_SPACE + 32 * max_providers as usize
     }
 }
 
@@ -110,10 +110,10 @@ mod tests {
     use super::*;
     use crate::constants::*;
 
-    fn assert_account_space<T: AccountSerialize + Discriminator + Space>(account: &T) {
+    fn assert_account_space<T: AccountSerialize + Space>(account: &T) {
         let mut data = Vec::new();
         account.try_serialize(&mut data).unwrap();
-        assert_eq!(data.len(), T::DISCRIMINATOR.len() + T::INIT_SPACE);
+        assert_eq!(data.len(), 8 + T::INIT_SPACE);
     }
 
     #[test]
