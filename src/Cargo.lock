@@ -1028,6 +1028,7 @@ name = "daiim"
 version = "0.1.0"
 dependencies = [
  "anchor-lang",
+ "bincode",
  "litesvm",
  "solana-keypair",
  "solana-message",

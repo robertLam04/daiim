@@ -64,4 +64,12 @@ pub enum ErrorCode {
     InvalidPayment,
     #[msg("Provider stake is below the required minimum")]
     InsufficientStake,
+    #[msg("Phase durations must be positive and fit within a Unix timestamp")]
+    InvalidPhaseDuration,
+    #[msg("Baseline reputation must be between 1 and 100")]
+    InvalidBaselineReputation,
+    #[msg("Exit reputation threshold ratio and slash fraction must be between 0 and 1")]
+    InvalidRatio,
+    #[msg("Repeat-offense count must be positive and no greater than the window")]
+    InvalidRepeatOffenseSettings,
 }
