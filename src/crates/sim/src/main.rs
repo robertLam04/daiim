@@ -17,7 +17,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         PathBuf::from(args.next().unwrap())
     } else {
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../scenarios/a_7_all_correct.toml")
+            .join("scenarios/a_7_all_correct.toml")
     };
     let mut seed = None;
     let mut rounds = None;
@@ -55,7 +55,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map_err(|message| io::Error::new(io::ErrorKind::InvalidInput, message))?;
     let mut simulation = scenario.build()?;
     let metrics = simulation.run(scenario.rounds)?;
-    let results_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../results");
+    let results_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("results");
     let run_name = format!(
         "seed-{}_rounds-{}_factor-{}",
         scenario.seed,

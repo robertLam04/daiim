@@ -48,7 +48,7 @@ See the [source code guide](src/README.md) for building and running the POC simu
 | [src/](src/) | Source code and development instructions. |
 | [src/crates/protocol/](src/crates/protocol/) | Rust library implementing marketplace rules, aggregation, reputation, and settlement. |
 | [src/crates/sim/](src/crates/sim/) | Simulator for evaluating the protocol with configurable provider scenarios. |
-| [src/scenarios/](src/scenarios/) | TOML scenario definitions for simulation runs. |
+| [src/crates/sim/scenarios/](src/crates/sim/scenarios/) | TOML scenario definitions for simulation runs. |
 | [src/experiments/](src/experiments/) | Protocol experiment plans and results analysis. |
 | [src/frontend/](src/frontend/) | React requester interface prototype for walkthroughs and usability testing. |
 | [test/](test/) | Top-level location reserved for test cases; Rust tests are also maintained with the source crates. |

@@ -26,7 +26,7 @@ The Rust simulator requires only Rust and Cargo.
 | [`crates/protocol`](crates/protocol) | Marketplace rules for tasks, providers, inference requests, prediction aggregation, reputation, and payments. |
 | [`crates/sim`](crates/sim) | Simulates provider behavior and request scenarios to evaluate the protocol. |
 | [`frontend`](frontend) | React requester prototype. See the [frontend README](frontend/README.md) for setup and usage. |
-| [`scenarios`](scenarios) | TOML simulation configurations. |
+| [`crates/sim/scenarios`](crates/sim/scenarios) | TOML simulation configurations. |
 | [`experiments`](experiments) | Protocol evaluation studies. |
 
 ### Build and test the Anchor program
@@ -51,12 +51,12 @@ cargo build -p protocol -p sim # Build both Rust crates
 cargo build -p protocol       # Build only the library
 cargo build -p sim            # Build only the simulator
 cargo run -p sim              # Run the default scenario
-cargo run -p sim -- scenarios/a_7_all_correct.toml  # Run a scenario file
-cargo run -p sim -- scenarios/b_7_4_biased.toml --seed 101
+cargo run -p sim -- crates/sim/scenarios/a_7_all_correct.toml  # Run a scenario file
+cargo run -p sim -- crates/sim/scenarios/b_7_4_biased.toml --seed 101
 cargo test -p protocol -p sim # Run the Rust crate tests
 ```
 
-The default scenario is [`scenarios/a_7_all_correct.toml`](scenarios/a_7_all_correct.toml).
+The default scenario is [`crates/sim/scenarios/a_7_all_correct.toml`](crates/sim/scenarios/a_7_all_correct.toml).
 Copy it to define another provider setup. Set `name`, `seed`, and `rounds`; the `[task]`
 kind (`linear_regression` is currently supported) and provider limits; the
 `[task.ground_truth]` slope and intercept; and one `[[providers]]`
@@ -82,18 +82,18 @@ means round 1. New providers start at the protocol baseline reputation unless
 the total provider count must not exceed `max_providers`, and each join round must
 be within the run's rounds (including any CLI override).
 
-The [late-joiner scenario](scenarios/d_7_3_late_joiners.toml) starts with four noisy
+The [late-joiner scenario](crates/sim/scenarios/d_7_3_late_joiners.toml) starts with four noisy
 providers and adds three accurate providers in round 40:
 
 ```sh
-cargo run -p sim -- scenarios/d_7_3_late_joiners.toml
+cargo run -p sim -- crates/sim/scenarios/d_7_3_late_joiners.toml
 ```
 
 Provider CSV rows and reputation chart lines begin at each provider's join round.
 
 Each round runs acceptance, commitment, reveal, and settlement. The simulator
 prints a summary and writes files under
-`results/<scenario name>/seed-<seed>_rounds-<rounds>_factor-<factor>/`:
+`crates/sim/results/<scenario name>/seed-<seed>_rounds-<rounds>_factor-<factor>/`:
 
 - `effective_scenario.toml`: the full scenario used for the run, including CLI
   overrides and resolved protocol defaults.
@@ -117,7 +117,7 @@ Relative error is `100 × |result − truth| / |truth|` for each median. It is b
 when that result is unavailable or ground truth is zero. Each mean excludes its
 blank rounds; absolute error remains available when ground truth is zero.
 
-The `results/` directory is ignored by Git. Different seeds, round counts, or
+The `crates/sim/results/` directory is ignored by Git. Different seeds, round counts, or
 reputation adjustment factors have separate directories. Repeating the same
 combination overwrites its report files. When comparing scenarios, use the same
 seed and parameter values so provider behavior is the main change.
