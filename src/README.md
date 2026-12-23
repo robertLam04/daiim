@@ -27,7 +27,6 @@ The Rust simulator requires only Rust and Cargo.
 | [`crates/sim`](crates/sim) | Simulates provider behavior and request scenarios to evaluate the protocol. |
 | [`frontend`](frontend) | React requester prototype. See the [frontend README](frontend/README.md) for setup and usage. |
 | [`crates/sim/scenarios`](crates/sim/scenarios) | TOML simulation configurations. |
-| [`experiments`](experiments) | Protocol evaluation studies. |
 
 ### Build and test the Anchor program
 
@@ -121,9 +120,6 @@ The `crates/sim/results/` directory is ignored by Git. Different seeds, round co
 reputation adjustment factors have separate directories. Repeating the same
 combination overwrites its report files. When comparing scenarios, use the same
 seed and parameter values so provider behavior is the main change.
-
-The [reputation feedback study](experiments/reputation_study.md) defines paired
-all-correct and shared-bias scenarios and reports their initial results.
 
 ### Time source for an on-chain implementation
 
