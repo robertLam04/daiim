@@ -349,7 +349,7 @@ impl Scenario {
 mod tests {
     use super::*;
 
-    const BASELINE: &str = include_str!("../../../scenarios/a_7_all_correct.toml");
+    const BASELINE: &str = include_str!("../scenarios/a_7_all_correct.toml");
 
     #[test]
     fn parses_baseline_and_builds_simulation() {
@@ -368,7 +368,7 @@ mod tests {
     #[test]
     fn late_providers_participate_only_from_their_join_round() {
         let scenario =
-            Scenario::parse(include_str!("../../../scenarios/d_7_3_late_joiners.toml")).unwrap();
+            Scenario::parse(include_str!("../scenarios/d_7_3_late_joiners.toml")).unwrap();
         let metrics = scenario.build().unwrap().run(scenario.rounds).unwrap();
         assert_eq!(metrics.settled_count(), scenario.rounds as usize);
         for round in 1..=scenario.rounds {
@@ -473,7 +473,7 @@ mod tests {
     #[test]
     fn established_providers_start_with_configured_reputation() {
         let scenario = Scenario::parse(include_str!(
-            "../../../scenarios/b_7_3_established_bias.toml"
+            "../scenarios/b_7_3_established_bias.toml"
         ))
         .unwrap();
         let metrics = scenario.build().unwrap().run(1).unwrap();

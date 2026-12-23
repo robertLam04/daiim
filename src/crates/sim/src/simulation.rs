@@ -233,7 +233,7 @@ mod tests {
 
     #[test]
     fn unweighted_median_keeps_zero_reputation_predictions() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scenarios/b_7_3_biased.toml");
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("scenarios/b_7_3_biased.toml");
         let scenario = Scenario::load(&path).unwrap();
         let metrics = scenario.build().unwrap().run(scenario.rounds).unwrap();
         let mut saw_excluded_prediction_change_the_median = false;
