@@ -3,3 +3,4 @@
 /.anchor
 /test-ledger
 /.surfpool
+/deployment/node_modules

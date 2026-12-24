@@ -23,6 +23,7 @@ The Rust simulator requires only Rust and Cargo.
 | Path | Overview |
 | --- | --- |
 | [`programs/daiim`](programs/daiim) | Solana Anchor program. |
+| [`deployment`](deployment/README.md) | Token initialization and planned program deployment workflow. |
 | [`crates/protocol`](crates/protocol) | Marketplace rules for tasks, providers, inference requests, prediction aggregation, reputation, and payments. |
 | [`crates/sim`](crates/sim) | Simulates provider behavior and request scenarios to evaluate the protocol. |
 | [`frontend`](frontend) | React requester prototype. See the [frontend README](frontend/README.md) for setup and usage. |
