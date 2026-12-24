@@ -42,8 +42,7 @@ authority to close the mint and recover its SOL deposit once its total supply is
 ### Prerequisites
 
 - Node.js 24.2 or later and npm.
-- Solana CLI and a funded authority keypair for the selected network.
-- A separate, unused mint keypair generated with `solana-keygen new --outfile /path/to/mint.json`.
+- Solana CLI.
 - A public JSON metadata URI for the DAiIM token.
 
 From the repository root, install the script's dependencies and TypeScript compiler
@@ -68,6 +67,22 @@ From `src/`, start Surfpool in a separate terminal:
 surfpool start --no-deploy
 ```
 
+### Create the authority and mint keypairs
+
+The authority keypair signs transactions, controls minting and metadata updates,
+and can close the mint. The mint keypair determines the token's mint address.
+
+Create both keypairs outside the repository. For devnet, run:
+
+```sh
+mkdir -p ~/.config/solana/daiim/devnet
+solana-keygen new --outfile ~/.config/solana/daiim/devnet/authority.json
+solana-keygen new --outfile ~/.config/solana/daiim/devnet/mint.json
+```
+
+For localnet, replace `devnet` with `localnet` in these paths.
+Keep the keypair files private and use their paths in the initialization script.
+
 ### Fund the authority wallet
 
 The authority wallet pays the transaction fee and the rent-exempt SOL deposits
@@ -80,10 +95,16 @@ The airdrop credits the wallet with two test SOL on the local network.
 `solana-keygen pubkey` obtains the public address from the authority's existing
 keypair file.
 
-From `src/deployment`, run the following command with your authority keypair path:
+From `src/deployment`, retrieve the public address of your authority keypair:
 
 ```sh
-solana airdrop 2 "$(solana-keygen pubkey /path/to/authority.json)" --url localhost
+solana-keygen pubkey /path/to/authority.json
+```
+
+Replace `YOUR_AUTHORITY_ADDRESS` with the returned address:
+
+```sh
+solana airdrop 2 YOUR_AUTHORITY_ADDRESS --url localhost
 ```
 
 #### Devnet
