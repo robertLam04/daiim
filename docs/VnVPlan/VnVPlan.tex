@@ -464,6 +464,10 @@ signature requested by the application.
 \item[2.] Connect \fixture{EXT-WALLET-01} and approve its verification-message
 signature.
 \item[3.] Connect \fixture{EXT-WALLET-02} and reject the signature request.
+\item[4.] Submit a sign-in response claiming \fixture{EXT-WALLET-00}
+with a signature from \fixture{EXT-WALLET-01}.
+\item[5.] Submit a modified signature for \fixture{EXT-WALLET-00}.
+\item[6.] Submit a modified challenge with the signature for the original.
 \end{itemize}
 
 \textbf{Output:}
@@ -474,6 +478,10 @@ profile and authenticated features are accessible.
 profile and authenticated features are accessible.
 \item[3.] Rejecting the signature leaves the user unauthenticated, with no
 profile or authenticated features accessible.
+\item[4.] The response is rejected. No profile is created or authenticated,
+no session is issued, and protected features stay inaccessible.
+\item[5.] The modified signature is rejected with the same outcome as step 4.
+\item[6.] The modified challenge is rejected with the same outcome as step 4.
 \end{itemize}
 
 \textbf{Test Case Derivation:} \rref{FR_WalletAuthentication} requires the authentication
@@ -486,7 +494,9 @@ signature request. Confirm that \fixture{EXT-WALLET-00} opens
 \fixture{EXT-USER-01}'s profile. Confirm that the user is granted access to the
 authenticated features. Repeat the process and
 reject the signature request; confirm that the user remains signed out and
-cannot access authenticated features.
+cannot access authenticated features. For steps 4--6, start signed out,
+supply each fixture to the application's sign-in verifier, and check the
+session, profile, and protected routes after each response.
 
 \item{ST-AUTH-EXT-2\\}
 
@@ -620,6 +630,8 @@ supported social sign-in method for \fixture{EMB-RETURN-03}, using wallet
 \fixture{EMB-WALLET-RETURN-03}.
 \item[4.] Enter \fixture{locked.user@example.test} using the email sign-in
 method; this identity has no associated account or wallet.
+\item[5.] Supply a response at the application's verification boundary that
+claims success without valid proof of the claimed wallet association.
 \end{itemize}
 
 \textbf{Output:}
@@ -633,6 +645,8 @@ existing profile and \fixture{EMB-WALLET-RETURN-02}.
 its existing profile and \fixture{EMB-WALLET-RETURN-03}.
 \item[4.] \fixture{locked.user@example.test} remains unauthenticated, with no
 profile access or new account.
+\item[5.] The response is rejected. No profile or session is created and
+protected access is denied.
 \end{itemize}
 
 \textbf{Test Case Derivation:} \rref{FR_WalletAuthentication} requires each verified
@@ -648,6 +662,8 @@ that each call returns an authenticated session for the user profile. Then
 call the same entry point with the sign-in method and identity parameters from
 the authentication-failure credentials. Assert that the call returns no authenticated
 session, grants no profile access and displays the appropriate error message.
+For step 5, exercise the real response verifier with the test provider's
+response and check that protected access remains denied.
 
 \end{enumerate}
 
@@ -1382,6 +1398,41 @@ for another request after cancellation.
 submit each acceptance independently. Check the recorded acceptances, total
 and reserved stake, and the provider's token balances after each step.
 
+\item{ST-ACC-5: Competing reservations on the same task stake\\}
+
+\textbf{Control:} Automatic
+
+\textbf{Initial State:} A provider has 150 DAIIM staked, with a 50 DAIIM
+minimum and no reservations. Two requests for a task requiring two providers
+offer 100 DAIIM each in per-provider cancellation compensation.
+
+\textbf{Input:}
+\begin{itemize}
+\item[1.] Submit both acceptances from the same initial stake state without
+waiting for confirmation. Use staggered deadlines and schedule the
+earlier-expiring request to be processed first.
+\item[2.] Let the accepted request cancel for too few acceptances.
+\item[3.] Retry the rejected acceptance while its request is still open.
+\end{itemize}
+
+\textbf{Output:}
+\begin{itemize}
+\item[1.] Exactly one acceptance succeeds. The other fails for insufficient
+available stake and records no reservation. Of the 150 DAIIM staked,
+100 is reserved and 50 is unreserved. Neither acceptance transfers DAIIM.
+\item[2.] Cancellation releases the 100 DAIIM reservation, leaving all
+150 DAIIM available.
+\item[3.] The retry succeeds and reserves 100 DAIIM without transferring tokens.
+\end{itemize}
+
+\textbf{Test Case Derivation:} Under \rref{FR_StakeReservation}, each
+reservation is $(2-1) \times 100 = 100$ DAIIM. Both cannot fit within
+150 DAIIM. \rref{FR_StakeReservationRelease} releases stake on cancellation.
+
+\textbf{How test will be performed:} Release both submissions from one
+harness barrier. Verify rejection for insufficient stake and compare the
+request states, reservations, and token balances after each step.
+
 \end{enumerate}
 
 \paragraph{Submitting Predictions}
@@ -1425,6 +1476,8 @@ and reserved stake, and the provider's token balances after each step.
 Initial State: The system is running on a supported blockchain platform. \fixture{TASK-10} requires 3 valid predictions and allows at most 5
 accepting providers. \fixture{PROV-23} to \fixture{PROV-27} have accepted inference request \fixture{REQ-11} for \fixture{TASK-10}, which has a payment
 of \fixture{REQUEST\_PAYMENT}, and the per-provider compensation is \fixture{MINIMUM\_REQUEST\_PAYMENT}.
+A second request has exactly two accepted providers, requires two valid
+predictions, and accepts numeric outputs in $[0,100]$.
 
 \textbf{Input:}
 \begin{itemize}
@@ -1433,6 +1486,9 @@ of \fixture{REQUEST\_PAYMENT}, and the per-provider compensation is \fixture{MIN
 \item[3.] \fixture{PROV-26} does not submit a commitment.
 \item[4.] \fixture{PROV-27} submits a commitment but does not reveal.
 \item[5.] The commit and reveal deadlines elapse.
+\item[6.] In the second request, both providers commit and reveal before
+their respective deadlines. They reveal 50 and 101, each matching its own
+commitment. Advance the request before the reveal deadline.
 \end{itemize}
 
 \textbf{Output:}
@@ -1445,15 +1501,22 @@ slashed by \fixture{SLASH\_FRACTION}, reflected in the remaining reservation.
 \item[4.] The stake of \fixture{PROV-27} is slashed by \fixture{SLASH\_FRACTION} under \rref{FR_SlashNoReveal}.
 \item[5.] \fixture{REQ-11} is cancelled with no aggregated result, the requester gets the \fixture{REQUEST\_PAYMENT} back, and all remaining
 reservations for \fixture{REQ-11} are released.
+\item[6.] The first reveal leaves the phase open. The second is recorded as
+invalid and ends the phase early. With one valid reveal, the request is
+cancelled without an aggregate. The requester is refunded, the valid
+provider is compensated, the reservations are released, and the other
+provider receives the invalid-reveal penalty only.
 \end{itemize}
 
 \textbf{Test Case Derivation:} \rref{FR_MinimumPredictions} cancels a request with fewer valid predictions than the task requires and returns the
 payment, and under \rref{FR_PredictionValidation} the rejected prediction does not count. \rref{FR_CancellationCompensation} pays each provider with a valid prediction
-the per-provider compensation from the providers without one, and \rref{FR_StakeReservationRelease} releases the remaining reservations.
+the per-provider compensation from the providers without one, and \rref{FR_StakeReservationRelease} releases the remaining reservations. Under \rref{FR_PredictionPhaseEnd},
+a recorded invalid reveal counts toward early closure.
 
-How test will be performed: Send the predictions and wait until the on-chain clock passes the commit and reveal
+\textbf{How test will be performed:} Send the predictions and wait until the on-chain clock passes the commit and reveal
 deadlines. Verify that \fixture{REQ-11} is cancelled, and compare the wallet balances and reservations on the blockchain with the
-expected outputs.
+expected outputs. For step 6, check the recorded outcomes and phase after
+each reveal, and verify settlement and the penalty reason before expiry.
 
 \end{enumerate}
 
@@ -2067,39 +2130,41 @@ in TypeScript by a team member who did not write the system's version.
 \textbf{Input:}
 \begin{itemize}
 \item[1.] Run \fixture{NUM\_SIMULATED\_REQUESTS} requests with random predictions
-and reputation scores, including values at the edges of their declared ranges
-(reputation 0 and 100, the largest and smallest allowed predictions and token
-amounts) and the worked examples from the SRS.
-\item[2.] Mix in failure scenarios: too few providers accept, too few valid
-predictions, providers that do not commit or reveal, mismatched commitments, invalid revealed predictions, dropped or
-delayed RPC responses, and a backend restart during the commit and reveal phases.
-\item[3.] Run the requests at 1, 5, 10, 20, and \fixture{MAX\_CONCURRENT\_REQUESTS}
-at the same time. Mock providers reply immediately, so only the system's own
-processing time is measured.
-\item[4.] During each commit phase, try to read any individual prediction from on-chain and backend data as
-another provider, as the requester, and from the raw on-chain data; include the backend database and logs.
-\item[5.] Generate a salt for each mock provider. Inspect the SDK-generated salt length and persistence before and after a simulated restart, then use the same salt for reveal.
+and reputations, including declared range endpoints and the worked SRS examples.
+\item[2.] Use the supported ranges and numeric types to exercise the largest
+valid calculations and reachable intermediate overflow or underflow in
+aggregation, reputation, and rewards. Document any bounds that rule out a
+failure within accepted inputs.
+\item[3.] Inject request lifecycle failures, including insufficient
+participation or valid predictions, invalid or missing submissions, delayed
+or dropped RPC responses, and backend restarts during commit and reveal.
+\item[4.] Run requests at 1, 5, 10, 20, and
+\fixture{MAX\_CONCURRENT\_REQUESTS} concurrent requests with immediate mock
+provider replies.
+\item[5.] Before commit ends, attempt to read individual predictions as
+another provider, as the requester, and from raw on-chain data and backend
+records, including logs.
+\item[6.] Generate SDK salts, restart the SDK, and use the saved salts to reveal.
 \end{itemize}
 
 \textbf{Output:}
 \begin{itemize}
-\item[1.] Every aggregated result equals the reference implementation's result.
-The test reports the number of mismatches (expected: 0).
-\item[2.] No calculation overflows. Any input that would overflow causes the
-transaction to fail with no change to on-chain state.
-\item[3.] Every request reaches a final state before its final deadline, and its
-escrow is empty afterwards.
-\item[4.] No individual prediction can be read from on-chain or backend data before the commit phase ends.
-\item[5.] Each salt contains at least 256 bits, is generated by a cryptographically secure random generator, and remains available in the SDK after restart until reveal completes.
-\item[5.] A table and graph of the median and 95th-percentile processing time at
-each concurrency level. The test passes if the median at
-\fixture{MAX\_CONCURRENT\_REQUESTS} is no more than
-\fixture{PERFORMANCE\_DEGRADATION\_TOLERANCE} higher than for a single request.
+\item[1.] Every aggregate matches the reference implementation, with zero mismatches.
+\item[2.] Valid boundary cases return the expected results. Each failure
+reaches the intended arithmetic check and is rejected with the relevant
+request, reputation, stake, escrow, and token accounts unchanged.
+\item[3.] Every request reaches a final state by its deadline and its escrow is empty.
+\item[4.] Report median and 95th-percentile processing times at each
+concurrency level. The median at maximum concurrency exceeds the single-request
+median by at most \fixture{PERFORMANCE\_DEGRADATION\_TOLERANCE}.
+\item[5.] No individual prediction can be read before the commit phase ends.
+\item[6.] Each salt has at least 256 bits, uses a cryptographically secure
+random generator, and remains available for reveal after restart.
 \end{itemize}
 
 \textbf{Test Case Derivation:} \nfrref{NFR_ReputationWeightedAggregate} requires simulation tests to show that the results
-match the Appendix A algorithm. \nfrref{NFR_AggregationArithmeticErrors} forbids overflow and requires an
-overflowing transaction to leave no change. \nfrref{NFR_FinalState} requires every request to
+match the Appendix A algorithm. \nfrref{NFR_AggregationArithmeticErrors} requires
+rejection of unsafe arithmetic without a state change. \nfrref{NFR_FinalState} requires every request to
 reach a final state and settle its escrow before the final deadline. \nfrref{NFR_PredictionsHidden}
 requires predictions to stay hidden until the commit phase ends. \nfrref{NFR_CommitSalt} requires a cryptographically secure 256-bit salt to persist until reveal. \nfrref{NFR_ConcurrentRequests} requires
 concurrent requests without a drop in performance.
@@ -2107,7 +2172,9 @@ concurrent requests without a drop in performance.
 \textbf{How test will be performed:} The harness runs the requests and then reads each
 request's status, result, and escrow from the blockchain. It compares each
 result with the reference implementation and logs the inputs of any mismatch
-so they can be added as a unit test. It checks that the tokens escrowed at the
+so they can be added as a unit test. For boundary failures, assert the
+reported arithmetic error and compare the affected accounts before and after.
+It checks that the tokens escrowed at the
 start equal the tokens paid out, returned, slashed, and burned. Each
 concurrency level is run 3 times, and the timings come from the system's logs.
 
@@ -2307,9 +2374,9 @@ ST-ACC-1 & \rref{FR_AcceptancePeriodStart}, \rref{FR_TransactionAuthorization}, 
 ST-ACC-2 & \rref{FR_AcceptancePeriodStart}, \rref{FR_AcceptancePeriodEnd}, \rref{FR_TaskMinimumProviders}\\
 ST-ACC-3 & \rref{FR_MinimumAcceptance}, \rref{FR_StakeReservationRelease}\\
 ST-ACC-4 & \rref{FR_StakeReservation}, \rref{FR_StakeReservationRelease}\\
+ST-ACC-5 & \rref{FR_StakeReservation}, \rref{FR_StakeReservationRelease}\\
 ST-PRED-1 & \rref{FR_PredictionSubmission}, \rref{FR_PredictionPhaseEnd}, \nfrref{NFR_CommitSalt}\\
-ST-PRED-2 & \rref{FR_PredictionPhaseStart}, \rref{FR_OnePredictionPerProvider}, \rref{FR_PredictionValidation}, \rref{FR_PredictionPhaseEnd}\\
-ST-PRED-3 & \rref{FR_MinimumPredictions}, \rref{FR_CancellationCompensation}, \rref{FR_StakeReservationRelease}\\
+ST-PRED-2 & \rref{FR_PredictionPhaseStart}, \rref{FR_OnePredictionPerProvider}, \rref{FR_PredictionValidation}, \rref{FR_PredictionPhaseEnd}, \rref{FR_MinimumPredictions}, \rref{FR_CancellationCompensation}, \rref{FR_StakeReservationRelease}, \rref{FR_SlashInvalidPrediction}\\
 ST-AGG-1 & \rref{FR_PredictionAggregation}, \rref{FR_PredictionValidation}, \rref{FR_FinalResultDelivery}, \rref{FR_ResultSpread}\\
 ST-AGG-2 & \rref{FR_RequestHistory}, \rref{FR_FinalResultDelivery}, \rref{FR_ResultSpread}, \rref{FR_RewardTransferFailure}, \rref{FR_RequestCompletion}, \rref{FR_MinimumAcceptance}\\
 ST-REP-1 & \rref{FR_UpdateProviderReputations}, \rref{FR_DistributeRewards}, \rref{FR_RequestCompletion}, \saref{SA_RewardValidation}, \saref{SA_ProviderStatusCheck}\\
