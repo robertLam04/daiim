@@ -481,8 +481,18 @@ None
   $\Rightarrow$ InvalidReputationError)
 \end{itemize}
 
-\noindent \texttt{getStake}, \texttt{getReservedStake}, \texttt{reserveStake},
-\texttt{releaseStake}, \texttt{deductStake}, \texttt{getSlashHistory},
+\noindent \texttt{reserveStake}(task, provider, amount):
+\begin{itemize}
+\item transition: Add \texttt{amount} to the provider's reserved stake for
+  the task. Total stake and token balances stay the same.
+\item exception: \textit{exc} := (the task does not exist $\Rightarrow$
+  UnknownTaskError $\mid$ the provider is not registered for the task
+  $\Rightarrow$ NotRegisteredError $\mid$ the amount exceeds total stake
+  less existing reservations $\Rightarrow$ InsufficientStakeError
+  $\mid$ a calculation overflows $\Rightarrow$ ArithmeticOverflowError).
+\end{itemize}
+
+\noindent \texttt{getStake}, \texttt{getReservedStake}, \texttt{releaseStake}, \texttt{deductStake}, \texttt{getSlashHistory},
 \texttt{recordParticipation}:
 \begin{itemize}
 \item To be filled in later.
@@ -893,8 +903,15 @@ program preserves it.
 
 \noindent \texttt{acceptRequest}(id, provider):
 \begin{itemize}
-\item transition: \texttt{reserveStake(r.taskId, provider, (r.minProviders}
-  $-$ 1\texttt{)} $\times$ \texttt{r.payment)}. Append \texttt{provider} to
+\item transition: Let $C$ be the per-provider cancellation compensation
+  for the request and $A = (\texttt{r.minProviders} - 1) \times C$.
+  At most \texttt{r.minProviders} $- 1$ valid reveals can qualify for
+  compensation on an insufficient-reveals cancellation, so $A$ covers
+  the full liability if this provider is the only one whose submission
+  failed (\rref{FR_StakeReservation}). Check the provider's total and available stake
+  using the current task stake record, and call
+  \texttt{reserveStake(r.taskId, provider, $A$)} in the same transaction.
+  Append \texttt{provider} to
   \texttt{r.accepted} and set \texttt{r.outcome[provider]} := NoCommit. If
   $|\texttt{r.accepted}| = \texttt{r.maxProviders}$, acceptance closes early:
   \texttt{r.status} := Commit and \texttt{r.deadline} := \texttt{ChainClock} +
@@ -904,9 +921,11 @@ program preserves it.
   \texttt{r.deadline} $\Rightarrow$ DeadlinePassedError $\mid$ provider not
   registered for \texttt{r.taskId} $\Rightarrow$ NotRegisteredError $\mid$
   \texttt{provider} $\in$ \texttt{r.accepted} $\Rightarrow$
-  AlreadyAcceptedError $\mid$ the provider's stake less its reservations and
-  this reservation would be below \texttt{MINIMUM\_PROVIDER\_STAKE}
-  $\Rightarrow$ InsufficientStakeError)
+  AlreadyAcceptedError $\mid$ the provider's total stake is below
+  \texttt{MINIMUM\_PROVIDER\_STAKE} or $A$ exceeds the provider's total
+  stake less existing reservations for that task
+  $\Rightarrow$ InsufficientStakeError).
+  On rejection, neither acceptance nor a new reservation is recorded.
 \end{itemize}
 
 \noindent \texttt{submitCommitment}(id, provider, c):
@@ -1043,10 +1062,12 @@ program preserves it.
   $d$.\texttt{unregister}, call \texttt{unregisterProvider(r.taskId, a,
   d.burnRemaining)}.
 \item \texttt{cancel(r)}: let $V$ be the providers with outcome ValidReveal and
-  $F$ the other accepted providers. If $V \neq \emptyset$, collect
-  \texttt{r.payment} $\times |V|$ in equal parts from the reserved stake of the
-  providers in $F$ into \texttt{RequestEscrow(id)} (with \texttt{moveStake}),
-  then pay \texttt{r.payment} from it to each provider in $V$. Then refund
+  $F$ the other accepted providers. For a cancellation under
+  \rref{FR_MinimumPredictions}, let $C$ be the per-provider cancellation
+  compensation. If $V \neq \emptyset$, collect $C \times |V|$ in equal
+  parts from the reserved stake of the providers in $F$ into
+  \texttt{RequestEscrow(id)} (with \texttt{moveStake}), then pay $C$ from
+  it to each provider in $V$. Then refund
   \texttt{r.payment} to \texttt{r.requester}, run
   \texttt{releaseReservations(r)} and \texttt{applyPenalties(r)}, and set
   \texttt{r.status} := Cancelled.
