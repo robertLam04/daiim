@@ -128,6 +128,7 @@ October 19 & 1.0 & Keira: Added requirement traceability to use cases. \\
 November 5 & 1.1 & Robert: Added commit-reveal scheme - aligned related requirements\\
 December 20 & 1.2 & Aidan: Changed reputation updates to compare predictions with third-party ground truth instead of the aggregated result. Limited scope to tasks whose ground truth becomes available later, and added ground truth recording and request resolution to the request lifecycle. Ground truth is checked against its source by DAIIM's off-chain ground truth relay, and the on-chain program accepts it only from that relay\\
 December 27 & 1.3 & Defined a protocol-wide participation reward fraction and a performance bonus\\
+December 27 & 1.4 & Added rationale for key stakeholder requirements, clarified inference reliability, and assigned initial values to the remaining auxiliary constants\\
 \bottomrule
 \end{tabularx}
 
@@ -456,7 +457,7 @@ This section lists the stakeholder requirements for DAIIM, grouped by the stakeh
 
 \item[SR\refstepcounter{srnum}\thesrnum \label{SR_RequestInference}] Task requesters shall be able to submit an inference request for a defined task and receive a result for that request.
 
-\item[SR\refstepcounter{srnum}\thesrnum \label{SR_ReliableInference}] Task requesters shall receive inference results that are reliable. Each result shall be based on predictions from multiple independent inference providers, so that no single faulty or dishonest provider can determine the result.
+\item[SR\refstepcounter{srnum}\thesrnum \label{SR_ReliableInference}] Task requesters shall receive an aggregate only when the task's minimum number of valid predictions from distinct, independently participating providers is met.
 
 \item[SR\refstepcounter{srnum}\thesrnum \label{SR_ResilientService}] Task requesters shall receive results for their inference requests even when some inference providers are unavailable.
 
@@ -499,7 +500,7 @@ This section lists the stakeholder requirements for DAIIM, grouped by the stakeh
 % ============================================================== 
 \section{User Personas}
 
-\subsection{Persona 1: Emergency Management Coordinator (Task Requester)}
+\subsection{Persona 1: Emergency Management Coordinator (Task Requester)} \label{sec_PersonaRequester}
 \begin{itemize}
 \item Name: Priya Nair
 \item Description: Priya is 41 and coordinates emergency management for a mid-sized town on a flood-prone river, in a region that also has an annual wildfire season. She decides when to issue flood warnings and evacuation orders, and when to pre-position firefighting resources. She currently relies on a single forecasting service, and has to justify every decision to the town council.
@@ -517,7 +518,7 @@ This section lists the stakeholder requirements for DAIIM, grouped by the stakeh
 \item Technical Ability: Strong Python programmer who regularly uses machine learning libraries. Owns a cryptocurrency wallet and has used decentralized finance applications.
 \end{itemize}
 
-\subsection{Persona 3: Hydrology Researcher (Inference Provider)}
+\subsection{Persona 3: Hydrology Researcher (Inference Provider)} \label{sec_PersonaResearcher}
 \begin{itemize}
 \item Name: Dr. Elena Varga
 \item Description: Elena is 34 and is a postdoctoral researcher in hydrology. She specializes in forecasting streamflow in mountain rivers fed by melting snow, where standard forecasting models often perform poorly during the spring melt. Her models currently only appear in academic papers.
@@ -1572,7 +1573,7 @@ be covered in the Verification and Validation document.}
 
 \noindent \begin{itemize}
 
-\item[NFR\refstepcounter{nfrnum}\thenfrnum \label{NFR_Learnability}:] A new requester with experience using a web browser but no prior knowledge of blockchain or machine learning shall be able to browse tasks, submit an inference request, and find its status within 5 minutes using clear in-app instructions and tooltips, verified through usability testing.
+\item[NFR\refstepcounter{nfrnum}\thenfrnum \label{NFR_Learnability}:] A new requester with experience using a web browser but no prior knowledge of blockchain or machine learning shall be able to browse tasks, submit an inference request, and find its status within 5 minutes using clear in-app instructions and tooltips, verified through usability testing. At least USABILITY\_COMPLETION\_RATE of representative first-time participants shall complete the tasks in the usability study without assistance.
 
 \item[NFR\refstepcounter{nfrnum}\thenfrnum \label{NFR_TwoClickAccess}:] All features on the web application shall be accessible within 2 clicks from the home page, verified through usability testing.
 
@@ -1857,28 +1858,41 @@ rationale for everything, ust the major decisions that are not obvious.  You
 should have traceability to the entities in the document that you are
 referencing.}
 
+\subsection{Stakeholder Requirements}
+
+\begin{description}
+\item[\srref{SR_ReliableInference}]
+The Reliable Inferences goal in the Problem Statement and Goals calls for
+redundant predictions. Requiring the task's minimum of valid predictions
+gives each result multiple sources of evidence. Comparing the result with
+ground truth measures its accuracy under \rref{FR_TaskAccuracy}.
+
+\item[\srref{SR_ResultQuality}]
+The emergency management coordinator needs to decide whether to act before
+the outcome is known. Reporting provider disagreement gives her context at
+decision time, and reporting observed error later helps her judge how much
+to trust future forecasts (Section~\ref{sec_PersonaRequester}).
+
+\item[\srref{SR_RewardAccuracy}]
+The hydrology researcher's model is most valuable when it accurately disagrees
+with standard forecasts. Judging it against the observed outcome rewards that
+contribution even when most providers predict something else
+(Section~\ref{sec_PersonaResearcher}).
+\end{description}
+
 \subsection{On-Chain Execution}
 
-Every inference task, inference request, the provider registry and per-task
-reputations, final aggregation, recorded ground truth, reputation updates,
-reward calculation and distribution are all executed and / or stored on the
-public blockchain.
-(\rref{FR_RequestSubmission}, \rref{FR_InferenceTaskRegistration},
-\rref{FR_PredictionAggregation}, \rref{FR_GroundTruthVerification},
-\rref{FR_UpdateProviderReputations},
-\rref{FR_DistributeRewards}, and \rref{FR_OnChainRecords}). The backend is used for encrypted input delivery, transaction handling, validating transactions, user
-notifications, relaying ground truth from third-party sources, and several other important functionalities, but it is not trusted to decide any state changes to the
-marketplace. The one exception is ground truth: the on-chain program trusts the
-backend's ground truth relay to report each source's value faithfully (see
-\hyperref[sec_RationaleGroundTruthSource]{Third-Party Ground Truth Source}).
-
-This boundary is necessary for decentralization, verifiability and the trustlessness of the system.
-If a backend controlled state changes, it could refuse to aggregate a request, omit a provider's
-prediction, delay a reputation update, or withhold a reward. Unlike a conventional piece of software, which
-runs on servers controlled by one organization, an on-chain program runs on a public blockchain 
-network. No single entity can stop it, change its rules, or decide who may use it. Therefore, within DAIIM, any user can 
-start an inference request, and the program itself checks that the required conditions are
-met, so the outcome does not depend on any central authority.
+The project places marketplace rules and settlement records on-chain so
+participants can verify which submissions, reputation updates, and payouts
+were accepted under the same rules
+(\rref{FR_PredictionAggregation}, \rref{FR_UpdateProviderReputations},
+\rref{FR_DistributeRewards}, and \rref{FR_OnChainRecords}).
+Giving the backend control of settlement would let its operator decide
+which accepted predictions to count and which rewards to pay. Input delivery
+and notifications stay off-chain because they depend on private or
+participant-specific information. The ground truth relay remains a trust
+dependency for reporting a task's public outcome
+(Section~\ref{sec_RationaleGroundTruthSource}).
 
 \subsection{Provider Staking}
 
@@ -2104,12 +2118,12 @@ source. These are recorded as possible future changes in
 
 \subsection{Protocol-Wide Commit and Reveal Periods}
 
-The commit and reveal durations are protocol-wide constants rather than task
-settings. This keeps phase timing consistent for providers across requests and
-avoids making timing a task-definition choice that could be changed to favor or
-disadvantage participants. Each request derives its deadlines from the end of
-its acceptance period and the end of its commit phase; if a phase ends early,
-the corresponding next deadline is calculated from that actual phase end.
+Shared commit and reveal durations give providers a predictable window for
+each submission across tasks and reduce the opportunity for task creators to
+favor participants who can respond unusually quickly
+(\rref{FR_ProtocolCommitPeriod}, \rref{FR_ProtocolRevealPeriod}).
+Starting each window when the preceding phase actually ends preserves that
+submission time even when the preceding phase finishes early.
 
 \subsection{Commit-Reveal Privacy}
 
@@ -2134,9 +2148,9 @@ providers to each request.
 Commit-reveal limits copying based on publicly visible submissions. It does not prevent off-protocol collusion, such as providers sharing predictions privately. The Hazard Analysis (H4.3) identified collusion as a risk: a coordinated group
 of providers could submit similar inaccurate predictions to skew the aggregated
 result. Because reputation is updated against the ground truth
-(\rref{FR_UpdateProviderReputations}), such a group loses reputation on every
-request it skews, even when it forms a majority, but it can still affect
-results until enough of those requests have been resolved. Inviting only a random subset of providers to
+(\rref{FR_UpdateProviderReputations}), a majority can lose reputation when
+its predictions are farther from the ground truth than the error benchmark.
+The group can still affect results while requests await settlement. Inviting only a random subset of providers to
 each request would reduce this risk, because colluders could not know in advance
 which of them would be invited to the same request. Their combined weight in the
 aggregate would also vary from request to request instead of being fixed. This
@@ -2176,9 +2190,16 @@ change in \lcref{LC_randomInvitations}.
 \section{Unlikely Changes}    
 
 \noindent \begin{itemize}
-\item[LC\refstepcounter{lcnum}\thelcnum\label{LC_corePurpose}:] The fundamental purpose of DAIIM is unlikely to change. The system will continue to provide a marketplace for requesting AI inference and obtaining aggregated predictions from participating providers.
-\item[LC\refstepcounter{lcnum}\thelcnum\label{LC_softwarePlatform}:] The system is unlikely to move away from its intended web-based form during the scope of this project. Users will continue to access the marketplace through a modern web browser with an internet connection.
-\item[LC\refstepcounter{lcnum}\thelcnum\label{LC_softwareOnly}:] The project is unlikely to introduce a physical hardware component. DAIIM will remain a software-based system that coordinates inference requests, provider predictions, and marketplace operations.
+\item[LC\refstepcounter{lcnum}\thelcnum\label{LC_corePurpose}:] The inference marketplace is central to the project's goals. Removing
+multi-provider inference would remove the basis for evaluating independent
+predictions and rewarding providers for their contributions.
+\item[LC\refstepcounter{lcnum}\thelcnum\label{LC_softwarePlatform}:] Browser access serves requesters who already use web dashboards and
+supports the usability goal in \srref{SR_EaseOfUse}. Moving to a native
+application would require separate distribution and shift effort away from
+the marketplace workflows under evaluation.
+\item[LC\refstepcounter{lcnum}\thelcnum\label{LC_softwareOnly}:] Providers supply their own computing resources, and public data sources
+report outcomes. Dedicated hardware would add procurement and operational
+work without addressing a requirement within the marketplace's scope.
 \end{itemize}
 
 
@@ -2367,16 +2388,16 @@ Their values are defined in this section for easy maintenance.}
 
 \begin{itemize}
 \item REPUTATION\_ADJUSTMENT\_FACTOR: the multiplicative factor used to calculate reputation changes in the \nameref{App_ConfidenceBasedReputationUpdate}; 1.0.
-\item USABILITY\_COMPLETION\_RATE: the minimum fraction of usability test participants who must complete each task without assistance (\nfrref{NFR_Usability}). To be determined.
-\item MINIMUM\_PROVIDER\_STAKE: the minimum stake a provider must maintain for an inference task to remain registered for that task (\rref{FR_ProviderMinimumStakeUnregistration}, \rref{FR_StakeReservation}). To be determined.
-\item SLASH\_FRACTION: the fraction of a provider's stake slashed for an invalid prediction or for not submitting a prediction (\rref{FR_SlashInvalidPrediction}, \rref{FR_SlashNoCommit}, \rref{FR_SlashNoReveal}). To be determined.
-\item REPEAT\_OFFENSE\_COUNT: the number of slashing offences that causes a provider to be unregistered (\rref{FR_SlashRepeatedOffenses}). To be determined.
-\item COMMIT\_PERIOD: the protocol-wide maximum time for accepted providers to submit commitments after the acceptance period ends (\rref{FR_ProtocolCommitPeriod}). To be determined.
-\item REVEAL\_PERIOD: the protocol-wide maximum time for committed providers to reveal after the commit phase ends (\rref{FR_ProtocolRevealPeriod}). To be determined.
-\item PENDING\_TRANSFER\_PERIOD: the time after a request's rewards are distributed during which unresolved reward transfers can be retried before the held reward is burned (\rref{FR_PendingTransferDeadline}). To be determined.
-\item GROUND\_TRUTH\_WAIT\_PERIOD: the protocol-wide time after a request's resolution time during which the system accepts its ground truth (\rref{FR_GroundTruthMissing}). To be determined.
+\item USABILITY\_COMPLETION\_RATE: the minimum fraction of usability test participants who must complete each task without assistance (\nfrref{NFR_Learnability}). Initial value: 0.80.
+\item MINIMUM\_PROVIDER\_STAKE: the minimum stake a provider must maintain for an inference task to remain registered for that task (\rref{FR_ProviderMinimumStakeUnregistration}, \rref{FR_StakeReservation}). Initial value: 50 DAIIM.
+\item SLASH\_FRACTION: the fraction of a provider's stake slashed for an invalid prediction or for not submitting a prediction (\rref{FR_SlashInvalidPrediction}, \rref{FR_SlashNoCommit}, \rref{FR_SlashNoReveal}). Initial value: 0.10.
+\item REPEAT\_OFFENSE\_COUNT: the number of slashing offences that causes a provider to be unregistered (\rref{FR_SlashRepeatedOffenses}). Initial value: 3 offenses.
+\item COMMIT\_PERIOD: the protocol-wide maximum time for accepted providers to submit commitments after the acceptance period ends (\rref{FR_ProtocolCommitPeriod}). Initial value: 60 seconds.
+\item REVEAL\_PERIOD: the protocol-wide maximum time for committed providers to reveal after the commit phase ends (\rref{FR_ProtocolRevealPeriod}). Initial value: 60 seconds.
+\item PENDING\_TRANSFER\_PERIOD: the time after a request's rewards are distributed during which unresolved reward transfers can be retried before the held reward is burned (\rref{FR_PendingTransferDeadline}). Initial value: 48 hours.
+\item GROUND\_TRUTH\_WAIT\_PERIOD: the protocol-wide time after a request's resolution time during which the system accepts its ground truth (\rref{FR_GroundTruthMissing}). Initial value: 24 hours.
 \item PARTICIPATION\_REWARD\_FRACTION: the protocol-wide fraction of the request reward allocated to participation under \rref{FR_DistributeRewards}. The fraction is in $[0,1]$ with an initial value of 0.20.
-\item REPEAT\_OFFENSE\_WINDOW: the number of most recent accepted inference requests over which slashing offences are counted (\rref{FR_SlashRepeatedOffenses}). To be determined.
+\item REPEAT\_OFFENSE\_WINDOW: the number of most recent accepted inference requests over which slashing offences are counted (\rref{FR_SlashRepeatedOffenses}). Initial value: 10 requests.
 \end{itemize}
 
 \subsection{Appendix D: Generative AI Disclosure}
