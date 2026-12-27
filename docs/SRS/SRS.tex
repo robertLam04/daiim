@@ -1263,7 +1263,7 @@ The functional requirements are grouped by the area of DAIIM they describe.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_PredictionValidation}:] During the reveal phase, each provider shall submit its prediction and salt directly to the on-chain program. The program shall recompute the commitment and accept the reveal only if it matches the stored commitment and the prediction conforms to the task output schema. Mismatched or non-conforming reveals shall be rejected and shall not count toward the minimum valid prediction count.
 
-\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_PredictionPhaseEnd}:] The commit phase shall end when all accepted providers have committed or the commit period expires, whichever occurs first. The reveal phase shall then begin and end when all committed providers have revealed or the reveal period expires, whichever occurs first.
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_PredictionPhaseEnd}:] The commit phase shall end when all accepted providers have committed or the commit period expires, whichever occurs first. The reveal phase shall then begin and end when a reveal outcome has been recorded for every committed provider or the reveal period expires, whichever occurs first. A reveal rejected under \rref{FR_PredictionValidation} counts as a recorded outcome.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_MinimumPredictions}:] At reveal-phase end, if fewer than the task's minimum number of valid revealed predictions are available, the system shall cancel the request and return the requester's escrowed payment.
 

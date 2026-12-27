@@ -932,8 +932,10 @@ program preserves it.
   commitment does not match, \texttt{r.outcome[provider]} := RevealMismatch.
   Otherwise \texttt{r.outcome[provider]} := RevealNonConforming. A rejected
   reveal is recorded and penalized when the request ends, not reported as an
-  exception, so that the record is not rolled back. If every provider with a
-  commitment has now revealed, run \texttt{enterFinalization(r)}.
+  exception, so that the record is not rolled back. Run
+  \texttt{enterFinalization(r)} once every committed provider has a recorded
+  reveal outcome, including a rejected reveal
+  (\rref{FR_PredictionPhaseEnd}).
 \item exception: \textit{exc} := (\texttt{r.status} $\neq$ Reveal $\Rightarrow$
   WrongPhaseError $\mid$ \texttt{ChainClock} $\ge$ \texttt{r.deadline}
   $\Rightarrow$ DeadlinePassedError $\mid$ \texttt{r.commitment[provider]} =
