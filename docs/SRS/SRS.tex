@@ -127,6 +127,7 @@ October 19 & 1.0 & Robert: Fix typos, add acronyms, add subtitle, remove instruc
 October 19 & 1.0 & Keira: Added requirement traceability to use cases. \\
 November 5 & 1.1 & Robert: Added commit-reveal scheme - aligned related requirements\\
 December 20 & 1.2 & Aidan: Changed reputation updates to compare predictions with third-party ground truth instead of the aggregated result. Limited scope to tasks whose ground truth becomes available later, and added ground truth recording and request resolution to the request lifecycle. Ground truth is checked against its source by DAIIM's off-chain ground truth relay, and the on-chain program accepts it only from that relay\\
+December 27 & 1.3 & Defined a protocol-wide participation reward fraction and a performance bonus\\
 \bottomrule
 \end{tabularx}
 
@@ -938,7 +939,7 @@ System (the ground truth relay, with the task's ground truth source)
 \textbf{Alternative Flows}
 \begin{itemize}
 \item 2a. The ground truth source has not yet reported the value, or cannot be reached: The ground truth relay tries again later. Use case resumes at step 1.
-\item 2b. The ground truth deadline passes without a ground truth being recorded: The on-chain program records the request's ground truth as unavailable and does not change any provider's reputation for the request. System notifies the requester and the providers whose predictions were included in the aggregate. Rewards are distributed as in \ucref{UC_DistributeRewards}, and the use case ends.
+\item 2b. The ground truth deadline passes without a ground truth being recorded: The on-chain program marks the request's ground truth status as Unavailable and leaves provider reputations unchanged. System notifies the requester and the providers whose predictions were included in the aggregate. Rewards are distributed as in \ucref{UC_DistributeRewards}, and the use case ends.
 \item 3a. The ground truth relay cannot confirm that the value came from the task's ground truth source: The relay discards the value and does not submit it. Use case resumes at step 1.
 \item 5a. The value was not submitted by the authorized ground truth relay, or does not conform to the task's output schema: The on-chain program rejects the value and records nothing.
 \item 5b. A ground truth has already been recorded for the request: The on-chain program rejects the value, and the recorded ground truth is unchanged.
@@ -946,7 +947,7 @@ System (the ground truth relay, with the task's ground truth source)
 
 \textbf{Postconditions}
 \begin{itemize}
-\item The request's ground truth is recorded on the blockchain and cannot be changed, or the request's ground truth is recorded as unavailable.
+\item The request has either an immutable on-chain ground truth value or an Unavailable ground truth status because the deadline passed without a recorded value.
 \end{itemize}
 
 \textbf{Related Requirements:} \rref{FR_TaskGroundTruth}, \rref{FR_TaskResolutionDelay}, \rref{FR_AwaitingGroundTruth}, \rref{FR_GroundTruthRetrieval}, \rref{FR_GroundTruthSourceCheck}, \rref{FR_GroundTruthVerification}, \rref{FR_GroundTruthRelayAuthority}, \rref{FR_OneGroundTruth}, \rref{FR_GroundTruthResultDelivery}, \rref{FR_GroundTruthMissing}, \rref{FR_GroundTruthMissingRewards}, \rref{FR_RequestHistory}, \rref{FR_OnChainRecords}, \ref{SA_NoDuplicateSubmission}, \nfrref{NFR_ProgressStatus}, \nfrref{NFR_FinalState}, \nfrref{NFR_RelayKeyProtection}.
@@ -998,15 +999,15 @@ System
 
 \textbf{Preconditions}
 \begin{itemize}
-\item The request has been resolved: either its ground truth has been recorded and provider reputations have been updated (\ucref{UC_UpdateReputation}), or its ground truth has been recorded as unavailable (\ucref{UC_RecordGroundTruth}).
+\item The request has been resolved: either its ground truth has been recorded and provider reputations have been updated (\ucref{UC_UpdateReputation}), or its ground truth deadline has passed without a recorded value (\ucref{UC_RecordGroundTruth}).
 \end{itemize}
 
 \textbf{Main Success Scenario}
 \begin{enumerate}
 \item The on-chain program calculates and distributes rewards for eligible
 providers according to \rref{FR_DistributeRewards}, or according to
-\rref{FR_GroundTruthMissingRewards} if the ground truth was recorded as
-unavailable.
+\rref{FR_GroundTruthMissingRewards} if the deadline passed without a recorded
+ground truth value.
 \item The on-chain program automatically transfers rewards to each eligible
 provider's wallet using the escrowed payment for the request.
 \item The system displays the confirmed on-chain transfers and updated balances
@@ -1016,7 +1017,8 @@ to each provider.
 
 \textbf{Alternative Flows}
 \begin{itemize}
-\item 2a. Calculated reward distribution results in a provider receiving a negative or zero reward: System sets the provider's reward to zero and informs them of the outcome.
+\item 2a. A provider's calculated share is zero: The system informs the provider and skips the transfer.
+\item 2b. A portion of the reward cannot be allocated under \rref{FR_DistributeRewards}: The on-chain program returns that amount to the requester.
 \item 3a. Provider wallet is no longer valid or accessible: System keeps that provider's reward in escrow, records the transfer as unresolved, sets the request status to ``Pending Transfer'', and notifies the provider of the held reward and the pending transfer deadline. Transfers to the other providers continue as normal.
   \begin{itemize}
   \item 3a1. The provider retries the transfer before the pending transfer deadline, once their wallet can receive it: System transfers the held reward and records the transfer as resolved. Use case resumes at step 4.
@@ -1026,7 +1028,9 @@ to each provider.
 
 \textbf{Postconditions}
 \begin{itemize}
-\item All eligible providers have received their rewards or had their tokens slashed, and their balances have been updated accordingly. Any reward that could not be transferred by the pending transfer deadline has been burned.
+\item Each positive reward share has been transferred or forfeited. Any
+forfeited share has been burned, and any unallocated funds under
+\rref{FR_DistributeRewards} have been returned to the requester.
 \item No tokens for the request remain in escrow, and the request status is ``Completed''.
 \end{itemize}
 
@@ -1194,7 +1198,7 @@ The functional requirements are grouped by the area of DAIIM they describe.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_TaskAcceptancePeriod}:] Each inference task definition shall specify the length of the acceptance period for the task's inference requests. The acceptance period for each request shall end this length of time after the request is broadcast.
 
-\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_TaskGroundTruth}:] Each inference task definition shall identify the third-party ground truth source for the task, and describe the observed value that the source will report as the ground truth for each of the task's inference requests.
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_TaskGroundTruth}:] Each inference task definition shall identify the third-party source that will publicly report the ground truth and describe the observed value the source will report for each request.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_TaskResolutionDelay}:] Each inference task definition shall specify a resolution delay. Each of the task's inference requests shall have a resolution time equal to the request's creation time plus the task's resolution delay.
 
@@ -1302,9 +1306,9 @@ The functional requirements are grouped by the area of DAIIM they describe.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_GroundTruthResultDelivery}:] After the ground truth for an inference request is recorded, the system shall show the requester the ground truth value and the absolute difference between it and the request's final aggregated result.
 
-\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_GroundTruthMissing}:] Each inference request shall have a ground truth deadline equal to its resolution time plus GROUND\_TRUTH\_WAIT\_PERIOD. If no ground truth has been recorded for the request by this deadline, the on-chain program shall record the request's ground truth as unavailable and shall not change any provider's reputation for the request, and the system shall notify the requester and the providers whose predictions were included in the aggregate.
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_GroundTruthMissing}:] Each inference request shall have a ground truth deadline equal to its resolution time plus GROUND\_TRUTH\_WAIT\_PERIOD. If no ground truth has been recorded for the request by this deadline, the on-chain program shall set the request's ground truth status to Unavailable and leave provider reputations unchanged for the request, and the system shall notify the requester and the providers whose predictions were included in the aggregate.
 
-\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_GroundTruthMissingRewards}:] When the ground truth for an inference request is recorded as unavailable, the on-chain program shall distribute the request's reward among the providers whose predictions were included in the final aggregated result and who are still registered for the task, in proportion to their aggregation weights under \rref{FR_PredictionAggregation}.
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_GroundTruthMissingRewards}:] If the ground truth deadline passes without a recorded value, the on-chain program shall distribute the request's reward among the providers whose predictions were included in the final aggregated result and who are still registered for the task, in proportion to their aggregation weights under \rref{FR_PredictionAggregation}.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_TaskAccuracy}:] The system shall display, for each inference task, the MAE of the task's final aggregated results and the MAE of each registered provider's predictions for the task, each calculated over the task's inference requests whose ground truth has been recorded, together with the number of those requests.
 
@@ -1318,7 +1322,7 @@ The functional requirements are grouped by the area of DAIIM they describe.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_ReputationRange}:] The system shall maintain each provider's reputation score within the inclusive range $[0,100]$
 
-\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_DistributeRewards}:] After applying the reputation updates for an inference request under \rref{FR_UpdateProviderReputations}, the on-chain program shall calculate and automatically distribute the request's reward among the providers whose reputation was updated for the request and whose reputation change for the request, as calculated in Appendix~A before the range limit is applied, is zero or positive. The reward shares shall be proportional to those eligible providers' reputation scores after the updates have been applied. If no provider is eligible, the on-chain program shall return the reward to the requester.
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_DistributeRewards}:] After updating reputations under \rref{FR_UpdateProviderReputations}, the system shall automatically share PARTICIPATION\_REWARD\_FRACTION of the request reward equally among providers whose valid predictions were included in the aggregate and who remain registered for the task. The system shall distribute the remaining reward among those providers whose reputation change before the range limit in Appendix~A is zero or positive, in proportion to their updated reputations. The system shall return any unallocated reward to the requester.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_RewardTransferFailure}:] If a reward transfer to a provider fails because the provider's wallet is invalid or cannot receive tokens, the system shall keep that provider's reward in escrow, record the transfer as unresolved, and set the request's status to Pending Transfer. Transfers to other providers and the requester's access to the final aggregated result shall not be affected.
 
@@ -1521,9 +1525,9 @@ informed that blockchain records may be permanent and cannot necessarily be
 deleted. Data stored off-chain will be protected against unauthorized access
 and encrypted in transit and at rest where appropriate.
 
-Ground truth values are recorded on the blockchain and are publicly visible, so
-tasks should use ground truth that is already public and contains no personal
-information.
+Tasks use publicly reported ground truth under \rref{FR_TaskGroundTruth}.
+Ground truth values recorded on the blockchain are publicly visible and
+should contain no personal information.
 
 % ============================================================== 
 \section{Non-Functional Requirements}
@@ -1682,7 +1686,8 @@ where $n$ is the number of evaluated requests, $\hat{y}_i$ is a predicted
 value, and $y_i$ is its ground-truth value. MAE will be reported in the units
 of the task's output, for each task's aggregated results and for each
 provider's predictions (\rref{FR_TaskAccuracy}). Requests whose ground truth
-was recorded as unavailable (\rref{FR_GroundTruthMissing}) are excluded.
+deadline passed without a recorded value (\rref{FR_GroundTruthMissing}) are
+excluded.
 
 \subsection{Known Limitations}
 
@@ -1705,6 +1710,11 @@ its recent predictions are resolved.
 Reputation changes depend on each provider's error relative to the errors of
 the other providers on the same request. If every provider is equally
 inaccurate, no provider's reputation changes.
+
+When ground truth is recorded, the participation share compensates eligible
+providers for valid contributions even when their reputation decreases. The
+performance bonus gives providers a financial incentive to submit accurate
+predictions under \rref{FR_DistributeRewards}.
 
 Commit-reveal prevents copying from visible earlier submissions, but does not
 prevent providers from colluding or sharing predictions off protocol.
@@ -2037,9 +2047,11 @@ provider who could see that their predictions were poor, for example by
 checking the weather themselves, could unregister and recover their full stake
 before the reputation loss was applied.
 
-If no ground truth is recorded by the ground truth deadline, reputations are
-left unchanged, because there is no evidence about which providers were
-accurate. The reward is still paid to the providers whose predictions were
+Every supported task has a public ground truth source. A request can still
+reach its deadline without a recorded value if publication is late, the
+source cannot be reached, or the relay cannot verify or submit the value.
+In that case, reputations remain unchanged because the system lacks a
+recorded value against which to assess predictions. The reward is still paid to the providers whose predictions were
 used, in proportion to their aggregation weights
 (\rref{FR_GroundTruthMissingRewards}), because the requester has already
 received the result and the providers did the work. The deadline also keeps
@@ -2260,7 +2272,7 @@ Output: Reputation changes delta[1..n], and updated reputations for
 The existing reputation range requirement in \rref{FR_ReputationRange} applies
 to the resulting reputation scores. The reputation change delta[i] from step 3
 or 5, before the range limit in step 6, determines whether the provider is
-eligible for a reward under \rref{FR_DistributeRewards}.
+eligible for a performance bonus under \rref{FR_DistributeRewards}.
 
 \paragraph{Worked example.} Three providers with reputations 30, 10, and 10
 predict 49, 51, and 54, no other request for the task is resolved before this
@@ -2271,9 +2283,9 @@ $d = (1, 1, 4)$, $\sigma^2 = 0.6(1) + 0.2(1) + 0.2(16) = 4$, and $\sigma = 2$.
 The reputation changes are $1 - 1/2 = 0.5$, $0.5$, and $1 - 4/2 = -1$, so the
 updated reputations are 30.5, 10.5, and 9. The second provider disagreed with
 the aggregated result but was as close to the ground truth as the first, so
-both gain the same amount. Under \rref{FR_DistributeRewards}, the first two
-providers share the reward in the ratio $30.5 : 10.5$, and the third provider
-receives no reward.
+both gain the same amount. If all three remain registered, they share the
+participation portion equally. The first two share the performance portion
+in the ratio $30.5 : 10.5$ under \rref{FR_DistributeRewards}.
 
 \subsection{Appendix B: Development Plan}
 
@@ -2362,7 +2374,8 @@ Their values are defined in this section for easy maintenance.}
 \item COMMIT\_PERIOD: the protocol-wide maximum time for accepted providers to submit commitments after the acceptance period ends (\rref{FR_ProtocolCommitPeriod}). To be determined.
 \item REVEAL\_PERIOD: the protocol-wide maximum time for committed providers to reveal after the commit phase ends (\rref{FR_ProtocolRevealPeriod}). To be determined.
 \item PENDING\_TRANSFER\_PERIOD: the time after a request's rewards are distributed during which unresolved reward transfers can be retried before the held reward is burned (\rref{FR_PendingTransferDeadline}). To be determined.
-\item GROUND\_TRUTH\_WAIT\_PERIOD: the protocol-wide time after a request's resolution time during which the system accepts the request's ground truth, before recording it as unavailable (\rref{FR_GroundTruthMissing}). To be determined.
+\item GROUND\_TRUTH\_WAIT\_PERIOD: the protocol-wide time after a request's resolution time during which the system accepts its ground truth (\rref{FR_GroundTruthMissing}). To be determined.
+\item PARTICIPATION\_REWARD\_FRACTION: the protocol-wide fraction of the request reward allocated to participation under \rref{FR_DistributeRewards}. The fraction is in $[0,1]$ with an initial value of 0.20.
 \item REPEAT\_OFFENSE\_WINDOW: the number of most recent accepted inference requests over which slashing offences are counted (\rref{FR_SlashRepeatedOffenses}). To be determined.
 \end{itemize}
 
