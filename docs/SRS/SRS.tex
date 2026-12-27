@@ -816,25 +816,32 @@ Provider
 \item System broadcasts the inference request to all registered providers for the task, indicating the request, expected payout, stake amount, deadline, and resolution time.
 \item Provider receives the inference request and reviews the details.
 \item Provider accepts the inference request.
-\item System verifies that the provider has sufficient funds to stake to accept the request.
-\item System prompts provider to confirm transaction and stake amount.
-\item Provider confirms and signs the transaction.
-\item System locks the stake in escrow and records the provider's acceptance of the inference request.
+\item The system checks that the provider meets the task's stake minimum and
+has enough unreserved stake to cover the request.
+\item The system shows how much of the existing stake will be reserved and
+prompts the provider to confirm.
+\item The provider confirms and signs the transaction.
+\item The system reserves that amount from the provider's existing task stake
+and records the acceptance.
 \end{enumerate}
 
 \textbf{Alternative Flows}
 \begin{itemize}
-\item 3a. Provider declines the inference request: System records the provider's decision and does not lock any stake.
-\item 4a. Provider does not have sufficient funds: System sends an error message detailing insufficient funds as the cause of rejection. Provider is not registered as an accepted provider for the request.
+\item 3a. If the provider declines, the system records the decision without
+reserving any stake.
+\item 4a. If the provider's total stake is below the minimum or the available
+stake cannot cover the reservation, the system explains which check failed
+and leaves the request acceptance and stake unchanged.
 \item 5a. Provider cancels the acceptance process: System cancels the acceptance.
 \end{itemize}
 
 \textbf{Postconditions}
 \begin{itemize}
-\item The provider is registered as an accepted provider for the inference request, and the stake is locked in escrow.
+\item The provider is recorded as accepted for the request and the required
+portion of their task stake is reserved. The total stake is unchanged.
 \end{itemize}
 
-\textbf{Related Requirements:} \rref{FR_RequestBroadcast}, \rref{FR_AcceptancePeriodStart}, \rref{FR_AcceptancePeriodEnd}, \rref{FR_MaximumAcceptance}, \rref{FR_TransactionAuthorization}, \rref{FR_TransactionPreview}, \ref{SA_BalanceCheck}, \ref{SA_OnChainFundsCheck}, \ref{SA_SignedTransactionsOnly}, \nfrref{NFR_ErrorVisibility}, \nfrref{NFR_TransactionConfirmation}, \ref{SA_WalletSigning}.
+\textbf{Related Requirements:} \rref{FR_RequestBroadcast}, \rref{FR_AcceptancePeriodStart}, \rref{FR_AcceptancePeriodEnd}, \rref{FR_MaximumAcceptance}, \rref{FR_StakeReservation}, \rref{FR_TransactionAuthorization}, \rref{FR_TransactionPreview}, \ref{SA_BalanceCheck}, \ref{SA_OnChainFundsCheck}, \ref{SA_SignedTransactionsOnly}, \nfrref{NFR_ErrorVisibility}, \nfrref{NFR_TransactionConfirmation}, \ref{SA_WalletSigning}.
 
 \refstepcounter{ucnum} \label{UC_SubmitPrediction}
 \subsection{\ucref{UC_SubmitPrediction}: Commit and reveal a prediction for an inference request}
@@ -1267,11 +1274,11 @@ The functional requirements are grouped by the area of DAIIM they describe.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_MinimumPredictions}:] At reveal-phase end, if fewer than the task's minimum number of valid revealed predictions are available, the system shall cancel the request and return the requester's escrowed payment.
 
-\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_StakeReservation}:] When a provider accepts an inference request, the system shall reserve $(\text{MINIMUM\_TASK\_PROVIDERS} - 1) \times \text{PROPOSED\_PAYMENT\_AMOUNT}$ of the provider's stake for the task for that request, where MINIMUM\_TASK\_PROVIDERS is the task's minimum number of participating providers (\rref{FR_TaskMinimumProviders}) and PROPOSED\_PAYMENT\_AMOUNT is the request's per-provider compensation. Reserving stake shall not transfer any tokens. The system shall reject the acceptance if the provider's stake for the task, minus all of the provider's existing reservations for the task, minus the new reservation, would be less than MINIMUM\_PROVIDER\_STAKE.
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_StakeReservation}:] To accept a request, a provider shall meet the minimum total stake for the task and have enough unreserved stake to cover their maximum cancellation compensation liability for the request under \rref{FR_CancellationCompensation}. On acceptance, the system shall set aside that amount from the provider's existing task stake.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_StakeReservationRelease}:] When the final aggregated result for an inference request is stored, or the request is cancelled or fails, the system shall release every reservation made for it under \rref{FR_StakeReservation}, except for any amount paid out under \rref{FR_CancellationCompensation}.
 
-\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_CancellationCompensation}:] When an inference request is cancelled under \rref{FR_MinimumPredictions}, the system shall pay PROPOSED\_PAYMENT\_AMOUNT to each provider that submitted a valid revealed prediction for the request. The total shall be taken in equal parts from the reservations of the accepting providers whose reveal was rejected under \rref{FR_PredictionValidation}, who did not commit, or who did not reveal. These compensation transfers do not replace slashing required by \rref{FR_SlashNoCommit}, \rref{FR_SlashNoReveal}, or \rref{FR_SlashInvalidPrediction}.
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_CancellationCompensation}:] When an inference request is cancelled under \rref{FR_MinimumPredictions}, the system shall pay the per-provider cancellation compensation specified for the request to each provider that submitted a valid revealed prediction for the request. The total shall be taken in equal parts from the reservations of the accepting providers whose reveal was rejected under \rref{FR_PredictionValidation}, who did not commit, or who did not reveal. These compensation transfers do not replace slashing required by \rref{FR_SlashNoCommit}, \rref{FR_SlashNoReveal}, or \rref{FR_SlashInvalidPrediction}.
 
 \end{itemize}
 
@@ -1348,7 +1355,7 @@ The functional requirements are grouped by the area of DAIIM they describe.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_SlashNoReveal}:] When a committed provider has not revealed by the end of the reveal phase, the system shall slash SLASH\_FRACTION of the provider's stake for the task.
 
-\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_ProviderMinimumStakeUnregistration}:] Whenever a provider's stake for an inference task falls below MINIMUM\_PROVIDER\_STAKE, the system shall automatically unregister the provider from that task.
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_ProviderMinimumStakeUnregistration}:] Whenever a provider's total stake for an inference task, including reserved stake, falls below MINIMUM\_PROVIDER\_STAKE, the system shall automatically unregister the provider from that task.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_SlashRepeatedOffenses}:] When a provider has been slashed for at least REPEAT\_OFFENSE\_COUNT of the last REPEAT\_OFFENSE\_WINDOW inference requests they accepted for a task, the system shall unregister the provider from the task and burn their remaining stake for the task.
 
@@ -1456,7 +1463,8 @@ User Profile & Wallet addresses & List\textless{}Address\textgreater{} & Verifie
 Model Provider & Wallet address & Address & Provider's wallet\\
  & Registered tasks & Task IDs & Tasks the provider joined\\
  & Task reputations & List\textless{}Number\textgreater{} & List of this Provider's reputation for registered tasks. Ranging from 0 to 100\\
- & Amount Staked & List\textless{}Integer\textgreater{} & List of staked tokens per registerd task\\
+ & Amount Staked & List\textless{}Integer\textgreater{} & Total staked tokens per registered task, including reservations\\
+ & Reserved stake & List\textless{}Task ID, Number of tokens\textgreater{} & Total task stake reserved for outstanding requests\\
  & Slashing Offenses & List\textless{}Task ID, Request ID\textgreater{} & List of inference requests for which the provider was slashed\\
 Inference Task & Task ID & Identifier & Unique task identifier\\
  & Name and type & String & Task name and category\\
@@ -2048,6 +2056,13 @@ without choosing a tolerance for each task. Its drawback is that reputation
 reflects accuracy relative to the other providers on the same request: if
 every provider is equally inaccurate, no reputation changes.
 
+The registration minimum gives providers a total stake threshold they can
+meet before taking requests. A reservation sets aside existing stake for a
+specific request's cancellation compensation. Allowing a provider at the
+minimum to use that stake avoids a higher entry threshold, while checking
+unreserved stake prevents several requests from claiming the same funds
+(\rref{FR_StakeReservation}).
+
 Stake reservations are released when the aggregated result is stored
 (\rref{FR_StakeReservationRelease}) rather than when the request is completed.
 Reservations only back the cancellation compensation in
@@ -2389,7 +2404,7 @@ Their values are defined in this section for easy maintenance.}
 \begin{itemize}
 \item REPUTATION\_ADJUSTMENT\_FACTOR: the multiplicative factor used to calculate reputation changes in the \nameref{App_ConfidenceBasedReputationUpdate}; 1.0.
 \item USABILITY\_COMPLETION\_RATE: the minimum fraction of usability test participants who must complete each task without assistance (\nfrref{NFR_Learnability}). Initial value: 0.80.
-\item MINIMUM\_PROVIDER\_STAKE: the minimum stake a provider must maintain for an inference task to remain registered for that task (\rref{FR_ProviderMinimumStakeUnregistration}, \rref{FR_StakeReservation}). Initial value: 50 DAIIM.
+\item MINIMUM\_PROVIDER\_STAKE: the minimum total stake, including any reservations, that a provider must maintain to remain registered for an inference task (\rref{FR_ProviderMinimumStakeUnregistration}, \rref{FR_StakeReservation}). Initial value: 50 DAIIM.
 \item SLASH\_FRACTION: the fraction of a provider's stake slashed for an invalid prediction or for not submitting a prediction (\rref{FR_SlashInvalidPrediction}, \rref{FR_SlashNoCommit}, \rref{FR_SlashNoReveal}). Initial value: 0.10.
 \item REPEAT\_OFFENSE\_COUNT: the number of slashing offences that causes a provider to be unregistered (\rref{FR_SlashRepeatedOffenses}). Initial value: 3 offenses.
 \item COMMIT\_PERIOD: the protocol-wide maximum time for accepted providers to submit commitments after the acceptance period ends (\rref{FR_ProtocolCommitPeriod}). Initial value: 60 seconds.

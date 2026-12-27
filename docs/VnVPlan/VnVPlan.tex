@@ -1343,35 +1343,44 @@ How test will be performed: Have \fixture{PROV-11} accept \fixture{REQ-04}, and 
 acceptance period. Verify that \fixture{REQ-04} is cancelled, that the requester's wallet balance went back up by \fixture{REQUEST\_PAYMENT},
 and that \fixture{PROV-11} has no reservation left for \fixture{REQ-04}.
 
-\item{ST-ACC-4\\}
+\item{ST-ACC-4: Reserve existing stake at the registration minimum\\}
 
 \textbf{Control:} Automatic
 
-Initial State: The system is running on a supported blockchain platform. Each request for \fixture{TASK-08} reserves \fixture{TASK\_RESERVATION\_AMOUNT} of an accepting
-provider's stake. \fixture{PROV-17} is registered for \fixture{TASK-08} with a stake of
-$\fixture{MINIMUM\_PROVIDER\_STAKE} + \fixture{TASK\_RESERVATION\_AMOUNT} \times 2.5 $. 
-A requester has submitted inference requests \fixture{REQ-05}, \fixture{REQ-06}, \fixture{REQ-07}, and \fixture{REQ-08}.
+\textbf{Initial State:} \fixture{PROV-17} is registered for
+\fixture{TASK-08} with exactly the configured minimum of 50 DAIIM staked
+and no existing reservations. The task requires two providers. Requests
+\fixture{REQ-05}, \fixture{REQ-06}, and \fixture{REQ-07} have a
+per-provider cancellation compensation of 25 DAIIM.
 
 \textbf{Input:}
 \begin{itemize}
-\item[1.] \fixture{PROV-17} accepts \fixture{REQ-05}, \fixture{REQ-06}, and \fixture{REQ-07} while all three are open.
-\item[2.] After \fixture{REQ-05} completes, \fixture{PROV-17} accepts \fixture{REQ-08}.
+\item[1.] While all three requests are open, submit acceptances for
+\fixture{REQ-05}, \fixture{REQ-06}, and \fixture{REQ-07} in order.
+\item[2.] Let \fixture{REQ-05} close with too few acceptances, releasing
+its reservation. Retry \fixture{REQ-07} while its acceptance window is
+still open.
 \end{itemize}
 
 \textbf{Output:}
 \begin{itemize}
-\item[1.] The acceptances of \fixture{REQ-05} and \fixture{REQ-06} are recorded. The acceptance of \fixture{REQ-07} is rejected, because a
-third reservation would take the stake of \fixture{PROV-17} below \fixture{MINIMUM\_PROVIDER\_STAKE}.
-\item[2.] After \fixture{REQ-05} completes, its reservation is released and the acceptance of \fixture{REQ-08} is recorded.
+\item[1.] The first and second acceptances are recorded. The provider has
+25 DAIIM unreserved after the first acceptance and 0 after the second.
+The third acceptance is rejected and creates no reservation. The provider
+remains registered with 50 DAIIM staked, and no DAIIM moves.
+\item[2.] After \fixture{REQ-05} releases its reservation, the retry
+succeeds and reserves the freed 25 DAIIM without a token transfer.
 \end{itemize}
 
-Test Case Derivation: FR31 rejects an acceptance if the stake left after all reservations would be below
-\fixture{MINIMUM\_PROVIDER\_STAKE}. With $\fixture{TASK\_RESERVATION\_AMOUNT} \times 2.5$ above the minimum, two \fixture{TASK\_RESERVATION\_AMOUNT} reservations fit and a third does
-not. FR32 releases a reservation when its request ends.
+\textbf{Test Case Derivation:} The MIS reservation formula for
+\rref{FR_StakeReservation} gives $(2-1) \times 25 = 25$ DAIIM per request. Both reservations fit
+within the total stake. A third exceeds the unreserved balance.
+\rref{FR_StakeReservationRelease} makes the first reservation available
+for another request after cancellation.
 
-\textbf{How test will be performed:} Have \fixture{PROV-17} accept the requests in order, and read its reservations from the
-on-chain program accounts after each acceptance. Run \fixture{REQ-05} to completion before the last acceptance, and verify
-that each acceptance is recorded or rejected as expected.
+\textbf{How test will be performed:} Control the acceptance deadlines and
+submit each acceptance independently. Check the recorded acceptances, total
+and reserved stake, and the provider's token balances after each step.
 
 \end{enumerate}
 
@@ -2492,8 +2501,6 @@ different values. The constants below are only used by the tests in
 this document.
 
 \begin{itemize}
-\item \fixture{TASK\_RESERVATION\_AMOUNT}: the amount of provider stake that is reserved 
-when a provider accepts a request and becomes an accepted provider. Proposed value: 10.
 \item \fixture{REQUEST\_PAYMENT}: the amount a requester pays to submit a request and receive 
 an aggregated prediction, including transaction fees and provider payment. Proposed value: 40.
 \item \fixture{MINIMUM\_REQUEST\_PAYMENT}: the amount a provider is guaranteed to be paid for a given 
