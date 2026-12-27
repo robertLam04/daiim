@@ -93,7 +93,7 @@ Escrow & Tokens held under program control until payment or stake obligations ar
 FR & Functional Requirement in the SRS.\\
 Ground truth & The true, observed value that a prediction estimates. For DAIIM's tasks it becomes known only after the request's predictions are made, and DAIIM receives it from a third-party source.\\
 Ground-truth source & The third party that publishes the ground truth for a task's requests. It is external to DAIIM, each task identifies its own, and the specific sources are chosen during implementation.\\
-Ground truth deadline & The latest time at which DAIIM records the ground truth for a request: its resolution time plus a protocol-wide waiting period. After it, the ground truth is recorded as unavailable.\\
+Ground truth deadline & The latest time at which DAIIM records the ground truth for a request: its resolution time plus a protocol-wide waiting period. If it passes without a recorded value, the request's ground truth status becomes Unavailable.\\
 M & Module identifier in this guide.\\
 MIS & Module Interface Specification.\\
 NFR & Non-Functional Requirement in the SRS.\\
@@ -374,10 +374,9 @@ traceability relationships are summarized in Table~\ref{TblRT}.
     can proceed or must be cancelled. Once the final result is stored,
     it releases the request's stake reservations and keeps the request
     in Awaiting Ground Truth. It records the request's ground truth at
-    most once, after the Ground Truth Verifier has checked it, or records
-    the ground truth as unavailable if the ground truth deadline passes
-    first. It then resolves the request by having provider reputations
-    updated and rewards distributed.
+    most once, after the Ground Truth Verifier has checked it. If the
+    deadline passes first, it resolves the request without a reputation
+    update and uses the fallback reward rule.
 
     \item \textbf{Prediction Aggregator (\mref{mAggregator}):}
     To satisfy \rref{FR_PredictionAggregation} and
@@ -397,10 +396,10 @@ traceability relationships are summarized in Table~\ref{TblRT}.
     \rref{FR_PendingTransferRetry}, this module determines provider
     reward eligibility and calculates the rewards allocated to
     participating providers when a request is resolved. If the ground
-    truth was recorded, rewards depend on each provider's reputation
-    change and updated reputation. If it was recorded as unavailable,
-    rewards are shared in proportion to the providers' aggregation
-    weights. Token transfers themselves are handled by the Token Manager.
+    truth was recorded, the calculator allocates the protocol-wide
+    PARTICIPATION\_REWARD\_FRACTION equally among included providers still
+    registered for the task, and uses reputation changes and updated scores
+    to allocate the performance bonus.
 
     \item \textbf{Penalty Enforcer (\mref{mPenalty}):}
     To satisfy \rref{FR_InferenceProviderSlashing},
@@ -563,7 +562,7 @@ traceability relationships are summarized in Table~\ref{TblRT}.
     on-chain program with the relay's credential, trying again until the
     ground truth deadline. It discards any value it cannot confirm. Once
     a deadline passes without a recorded ground truth, it asks the
-    on-chain program to record the ground truth as unavailable. It hides
+    on-chain program to resolve the request without a recorded value. It hides
     how each source is contacted and authenticated, how often retrieval
     is retried, and how the relay's credential is stored and used.
 
@@ -667,8 +666,8 @@ to be implemented.
 \begin{description}
 \item[Secrets:] The reward calculation algorithm and eligibility criteria.
 \item[Services:] Determines which providers are eligible for a request's
-  rewards, both when its ground truth was recorded and when it was
-  unavailable. Calculates each eligible provider's share of the rewards.
+  rewards, both when its ground truth was recorded and when the deadline
+  passed without a recorded value. Calculates each eligible provider's share.
 \item[Implemented By:] \progname{} on-chain program
 \item[Type of Module:] Library
 \end{description}
@@ -860,8 +859,8 @@ to be implemented.
   from that source, and submits it to the on-chain program with the relay's
   credential, retrying until the ground truth deadline. Discards values it
   cannot confirm. Asks the
-  on-chain program to record the ground truth as unavailable once the
-  deadline passes.
+  on-chain program to resolve the request if the deadline passes without
+  a recorded value.
 \item[Implemented By:] \progname{} off-chain application
 \item[Type of Module:] Abstract Object
 \end{description}

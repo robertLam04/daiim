@@ -376,8 +376,8 @@ this potential failure mode.}
 & The aggregation algorithm or reward incentives fail to favor accurate predictions
 & \multirow[t]{4}{=}{Users receive an inaccurate final inference result and may make decisions based on incorrect information. Inaccurate results may also undermine trust in the marketplace and its economic sustainability.}
 & The aggregation method handles provider disagreement or outlying predictions poorly, or token rewards and penalties do not align provider incentives with prediction accuracy
-& Evaluate aggregation on tasks with known ground truth and varied provider prediction quality (see POC plan). Compare the simulated net rewards of honest providers producing low-error predictions with malicious providers.
-& \hazardGroundTruthRef \\[1em]
+& Evaluate aggregation on tasks with known ground truth and varied prediction quality. Verify with on-chain settlement tests that valid included providers receive their participation share and that the performance bonus follows the ground-truth-based eligibility rule. The participation share still creates an incentive to submit low-effort valid predictions, so verify that the performance bonus preserves a payout difference in a case where only the more accurate providers qualify for the bonus.
+& \hazardGroundTruthRef, \rref{FR_DistributeRewards} \\[1em]
 
 & H4.2
 & Malicious or low-quality providers significantly influence the aggregated result
@@ -389,8 +389,8 @@ this potential failure mode.}
 & H4.3
 & Colluding providers submit similar inaccurate predictions to manipulate the aggregation
 &
-& A coordinated group constitutes a large enough portion of the network to skew aggregation, reputation scores, or rewards, particularly when ground truth is unavailable
-& Simulate colluding groups of different sizes and measure their effect on result accuracy, reputation, and rewards. Document the provider proportions at which collusion can materially influence results.
+& A coordinated group constitutes a large enough portion of the network to skew aggregation, reputation scores, or rewards, particularly when a request settles without a recorded ground truth value
+& Evaluate the effect of colluding groups on result accuracy and reputation. The participation share can be collected by several coordinated providers with valid included predictions. Its effect on collusion incentives can be evaluated after implementation.
 & \hazardRandomInvitationsRef \\[1em]
 
 \multirow[t]{2}{=}{An inference request does not receive enough predictions.}

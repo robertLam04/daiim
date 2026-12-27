@@ -709,8 +709,8 @@ modules.
   AwaitingGroundTruth, Resolution, PendingTransfer, Completed, Failed,
   Cancelled\}. Finalization means the reveal phase has ended and the
   predictions are waiting to be aggregated. Resolution means the ground truth
-  has been recorded, or recorded as unavailable, and the reputation updates and
-  rewards are waiting to be applied.
+  was recorded or the deadline passed without a recorded value, and settlement
+  is waiting to be applied.
 \item \texttt{GroundTruthStatus} = \{Pending, Recorded, Unavailable\}
 \item \texttt{Hash}: fixed-length byte string; \texttt{Salt}: byte string
 \end{itemize}
@@ -810,7 +810,7 @@ Each request \texttt{r} has these state variables.
 \item \texttt{r.reputationChange}: Address $\rightarrow$ $\mathbb{R}$ $\cup$
   \{$\bot$\} -- the reputation change calculated for each included provider
   when the request is resolved, before the range limit; $\bot$ until then, and
-  for every provider if the ground truth was unavailable
+  for every provider if its deadline passed without a recorded ground truth
 \item \texttt{r.unresolved}: Address $\rightarrow$ $\mathbb{N}$ -- rewards held
   in escrow because their transfer failed
 \end{itemize}
@@ -1079,7 +1079,8 @@ program preserves it.
     (\rref{FR_UpdateProviderReputations},
     \rref{FR_ProviderForcedUnregistration}). Then (\texttt{shares},
     \texttt{remainder}) := \texttt{calculateRewards(r.payment, $\delta$,
-    $c'$)} (\rref{FR_DistributeRewards}).
+    $R'$)}, where $R'_a = c'_a$ if $a$ remains registered for the task and
+    $R'_a = \bot$ otherwise (\rref{FR_DistributeRewards}).
   \item Otherwise (\texttt{r.groundTruthStatus} = Unavailable): no reputation
     changes, and (\texttt{shares}, \texttt{remainder}) :=
     \texttt{calculateFallbackRewards(r.payment, $w'$)}, where $w'_a$ = $w_a$ if
@@ -1179,7 +1180,7 @@ None.
 \item output: \textit{out} := the sequence whose $i$-th entry is $R_i /
   \sum_j R_j$. The entries are positive and sum to 1. The Request Lifecycle
   stores them with the request, so that the same weights are used for the
-  reputation update and for rewards when the ground truth is unavailable
+  reputation update and for rewards when the deadline passes without a recorded ground truth
   (\rref{FR_PredictionAggregation}, \rref{FR_UpdateProviderReputations},
   \rref{FR_GroundTruthMissingRewards}).
 \item exception: \textit{exc} := ($R$ is empty $\Rightarrow$ EmptyInputError
@@ -1250,7 +1251,8 @@ None.
 
 \subsubsection{Environment Variables}
 
-None.
+PARTICIPATION\_REWARD\_FRACTION is the protocol-wide participation fraction
+defined in Appendix~C of the SRS.
 
 \subsubsection{Assumptions}
 
@@ -1260,11 +1262,11 @@ None.
 \item For \texttt{calculateRewards}, the ground truth was recorded. The
   reputation changes are those calculated by the Reputation Handler
   (\mref{mReputation}) before the range limit, and the updated reputations are
-  the scores after the update. A provider whose reputation was not updated,
-  because it is no longer registered for the task, has $\bot$ in the updated
-  reputations.
-\item For \texttt{calculateFallbackRewards}, the ground truth was recorded as
-  unavailable. The weights are the aggregation weights stored with the request,
+  the scores after the update. A provider who is no longer registered for
+  the task, including one forcibly unregistered by the update, has $\bot$
+  in the updated reputations.
+\item For \texttt{calculateFallbackRewards}, the deadline passed without a
+  recorded ground truth value. The weights are the aggregation weights stored with the request,
   with $\bot$ for providers no longer registered for the task.
 \end{itemize}
 
@@ -1272,12 +1274,16 @@ None.
 
 \noindent \texttt{calculateRewards}($T$, $\Delta$, $R'$):
 \begin{itemize}
-\item output: \textit{out} := (shares $s$, remainder $T - \sum_i s_i$), where
-  provider $i$ is eligible if $R'_i \neq \bot$ and $\Delta_i \ge 0$, and
-  \texttt{share}($T$, $R'$, $E$)$_i$ gives $s_i$, with $E$ the eligible
-  providers. Shares are proportional to the eligible providers' reputation
-  after the update. If no provider is eligible, every $s_i$ is 0 and the whole
-  reward is the remainder, which the Request Lifecycle returns to the requester
+\item output: \textit{out} := (shares $s$, remainder $T - \sum_i s_i$).
+  Let $f$ be PARTICIPATION\_REWARD\_FRACTION. The participation pool is
+  $P = \lfloor Tf \rfloor$ and the performance pool is $B = T - P$, in token
+  base units.
+  Let $E = \{i \mid R'_i \neq \bot\}$ be the participation-eligible providers
+  and $F = \{i \in E \mid \Delta_i \ge 0\}$ the performance-eligible providers.
+  The participation share is $\lfloor P / |E| \rfloor$ for $i \in E$ and
+  zero otherwise. The performance share is
+  \texttt{share}($B$, $R'$, $F$)$_i$. Each $s_i$ is the sum of these shares.
+  An empty eligible set allocates zero from its pool.
   (\rref{FR_DistributeRewards}).
 \item exception: \textit{exc} := ($\Delta$ is empty $\Rightarrow$
   EmptyInputError $\mid$ $|\Delta| \neq |R'|$ $\Rightarrow$
@@ -1482,7 +1488,7 @@ None.
   root-mean-square error $\sigma$ gains reputation and one farther loses it.
   Providers with $C_i = \bot$ are skipped, but their predictions still count
   towards $\sigma$. $\delta$ is returned before the range limit is applied,
-  because it decides reward eligibility (\rref{FR_DistributeRewards}). (This
+  because it decides performance bonus eligibility (\rref{FR_DistributeRewards}). (This
   is the Ground-Truth Reputation Update algorithm in Appendix~A of the SRS,
   \rref{FR_UpdateProviderReputations}.)
 \item exception: \textit{exc} := ($P$ is empty $\Rightarrow$ EmptyInputError
@@ -2858,8 +2864,8 @@ true after \texttt{init}, and every access program keeps it true.
     predictions included, and the time elapsed (\rref{FR_FinalResultDelivery},
     \rref{FR_ResultSpread}). Once the ground truth is recorded, it shows the
     ground truth and its absolute difference from the result
-    (\rref{FR_GroundTruthResultDelivery}). If the ground truth was recorded as
-    unavailable, it says so.
+    (\rref{FR_GroundTruthResultDelivery}). If the deadline passed without a
+    recorded value, it shows that outcome.
   \item History: the user's requests from \texttt{listRequests}, with the
     status, the result and ground truth once available, and the name saved in
     their profile (\rref{FR_RequestHistory}).
@@ -3135,8 +3141,8 @@ true after \texttt{init}, and every access program keeps it true.
 \item \texttt{onChange}(event): the same as in the Requester Interface for
   transactions. If a new reward transfer for the provider is held,
   \texttt{Screen} also shows a notice (\rref{FR_PendingTransferNotice}). If
-  the ground truth of a request that included the provider's prediction is
-  recorded as unavailable, \texttt{Screen} shows a notice saying so
+  a request that included the provider's prediction reaches its deadline
+  without recorded ground truth, \texttt{Screen} shows that outcome
   (\rref{FR_GroundTruthMissing}).
 \end{itemize}
 
@@ -3758,8 +3764,8 @@ program keeps it true.
   \texttt{Clock} $\ge$ $w.\texttt{nextAttempt}$:
   \begin{itemize}
   \item If \texttt{Clock} $\ge$ $w.\texttt{deadline}$: \texttt{send} the
-    instruction \texttt{advancePhase}($w.\texttt{requestId}$), which records
-    the ground truth as unavailable (\rref{FR_GroundTruthMissing}).
+    instruction \texttt{advancePhase}($w.\texttt{requestId}$), which sets the
+    ground truth status to Unavailable if no value was recorded (\rref{FR_GroundTruthMissing}).
   \item Otherwise, let \textit{response} :=
     \texttt{GroundTruthSources}[$w.\texttt{source}$,
     $w.\texttt{resolutionTime}$] and $G$ :=
@@ -3775,9 +3781,8 @@ program keeps it true.
     confirmed is discarded.
   \end{itemize}
   A request leaves \texttt{waiting} at a later call, once the blockchain shows
-  it is no longer awaiting its ground truth. This includes a request whose
-  ground truth became unavailable because another party called
-  \texttt{advancePhase} after the deadline.
+  it is no longer awaiting its ground truth. This includes a request
+  advanced by another party after the deadline without a recorded value.
 \item exception: none. A failure to reach a source or the blockchain leads to
   another attempt, not an exception.
 \end{itemize}

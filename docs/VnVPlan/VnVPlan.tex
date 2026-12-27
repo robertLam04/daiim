@@ -58,6 +58,7 @@ Nov 1 & 1.4 & Nathan: Edited some system tests for provider registration and sta
 Nov 1 & 1.4 & Keira: Added the acceptance, prediction and aggregation system tests.\\
 Nov 2 & 1.5 & Keira: Clarify system tests and remove reference to specific blockchain networks.\\
 Nov 2 & 2.0 & Robert: Finalize formatting.\\
+Dec 27 & 2.1 & Updated reward settlement tests for the participation share and performance bonus.\\
 \end{tabularx}
 \caption{Revision History}
 \end{table}
@@ -1612,37 +1613,40 @@ configuration, so they do not need to change if the values change.
 Mock providers \fixture{P1} to \fixture{P5} are
 registered with reputation scores of 40, 60, 50, 50, and 50. A requester has
 submitted an inference request with a payment of 1000 tokens held in escrow,
-and all five providers have accepted it.
+and all five providers have accepted it. The test deployment sets
+\fixture{PARTICIPATION\_REWARD\_FRACTION} to 0.20.
 
 \textbf{Input:}
 \begin{itemize}
 \item[1.] The providers submit the valid predictions \fixture{P1}: 8.5,
-\fixture{P2}: 11, \fixture{P3}: 12, \fixture{P4}: 13, \fixture{P5}: 20, and the
-request runs to completion.
+\fixture{P2}: 11, \fixture{P3}: 12, \fixture{P4}: 13, and \fixture{P5}: 20.
+The authorized relay records a ground truth of 12, and the request runs to
+completion with all five providers still registered.
 \end{itemize}
 
 \textbf{Output:}
 \begin{itemize}
 \item[1.] The new reputations of \fixture{P1} to \fixture{P5} are approximately
 40.102269, 60.743505, 51, 50.743505, and 48.948043, respectively.
-\fixture{P5}'s reputation decreases, so it receives no reward. The reward
-transfers to \fixture{P1} through \fixture{P4} are approximately 197.948623,
-299.835734, 251.740862, and 250.474781 tokens, respectively, subject to at
-most one token base unit of allocation difference.
+The reward transfers to \fixture{P1} through \fixture{P5} are
+198.358898, 279.868587, 241.392689, 240.379824, and 40 tokens,
+respectively, for a mint with six decimal places. The requester receives
+the two unallocated base units.
 \end{itemize}
 
 \textbf{Test Case Derivation:} \rref{FR_UpdateProviderReputations} gives
 $\sigma^2=15.2$, so $\sigma=\sqrt{15.2}$, giving the post-update reputations
-above. Under \rref{FR_DistributeRewards}, only \fixture{P1} through
-\fixture{P4} are eligible, and each receives
-$1000r_i^{new}/\sum_{j\in E}r_j^{new}$, where $E$ is the set of eligible
-providers. The pre-update scores or a payment to \fixture{P5} fail this test.
+above. Under \rref{FR_DistributeRewards}, each provider receives
+$200/5 = 40$ tokens for participation. The remaining 800 tokens are divided
+in proportion to updated reputations among \fixture{P1} through \fixture{P4},
+rounding each bonus down to whole base units. \fixture{P5}'s negative
+reputation change leaves it eligible for the participation share only.
 
 \textbf{How test will be performed:} Record each provider's reputation and token
 balance, run the request, and read the result, the reputation scores, and the
 reward transfers from both the application and the on-chain accounts. Assert
-the values above, allowing up to one base unit of difference per reward for
-integer rounding, and check the backend log for the status checks.
+the payouts and requester refund in token base units, and check the backend
+log for the status checks.
 
 \item{ST-REP-2: A reward transfer fails and is held\\}
 
@@ -1661,28 +1665,27 @@ request reaches reward distribution.
 \item[2.] \fixture{P2} opens a new token account and retries its reward transfer
 from the provider dashboard before the pending transfer deadline.
 \item[3.] \fixture{P3} does nothing, and the clock is moved past the pending
-transfer deadline (end of the reveal phase plus
+transfer deadline (reward distribution time plus
 \fixture{PENDING\_TRANSFER\_PERIOD}).
 \end{itemize}
 
 \textbf{Output:}
 \begin{itemize}
-\item[1.] \fixture{P1} and \fixture{P4} receive their expected rewards
-(approximately 197.948623 and 250.474781 tokens, respectively).
-\fixture{P5} receives no reward because its reputation decreased.
-Approximately 299.835734 tokens for \fixture{P2} and
-251.740862 tokens for \fixture{P3} stay
-in the request's escrow, both transfers are recorded as unresolved, and the
+\item[1.] \fixture{P1}, \fixture{P4}, and \fixture{P5} receive
+198.358898, 240.379824, and 40 tokens, respectively. The requester receives
+the two unallocated base units. The 279.868587 tokens for \fixture{P2} and
+241.392689 tokens for \fixture{P3} stay in the request's escrow,
+both transfers are recorded as unresolved, and the
 request's status is Pending Transfer. The requester can still see the final
 aggregated result.
 \item[2.] \fixture{P2} and \fixture{P3} each receive a notification, and each of
 their dashboards shows the held reward amount and the pending transfer
 deadline.
 \item[3.] After the retry, \fixture{P2}'s new token account holds its expected
-approximately 299.835734-token reward, and \fixture{P2}'s transfer is recorded as resolved.
+279.868587-token reward, and \fixture{P2}'s transfer is recorded as resolved.
 The request stays in
 Pending Transfer because \fixture{P3}'s transfer is still unresolved.
-\item[4.] After the deadline, \fixture{P3}'s approximately 251.740862-token reward is burned
+\item[4.] After the deadline, \fixture{P3}'s 241.392689-token reward is burned
 (the total burned supply increases by that amount), \fixture{P3}'s transfer is recorded as
 forfeited, and the request's status changes to Completed.
 \end{itemize}
@@ -1849,8 +1852,8 @@ does not ask the wallet for a signature.
 application shows the action (``Submit inference request'') and the amount
 (137 tokens).
 \item[3.] The transaction status is shown as pending and then confirmed.
-\item[4.] The requester's token balance is exactly 137 tokens lower than before
-the payment.
+\item[4.] The payment transaction debits exactly 137 tokens from the
+requester's token account.
 \item[5.] The transaction history shows an identifier for the payment. Looking it
 up on the public blockchain network returns a transaction that:
 \begin{itemize}
@@ -1861,8 +1864,8 @@ request's escrow address.
 \item[6.] After the request is completed, the blockchain shows:
 \begin{itemize}
 \item the 137 tokens arriving at the request's escrow address, and then being
-transferred from the escrow address to the providers' token accounts, with
-transfers that add up to no more than 137 tokens;
+distributed from escrow to the provider token accounts and the requester's
+account for any unallocated funds, with those transfers totaling 137 tokens;
 \item a stake account for each provider that holds the stake shown on that
 provider's dashboard;
 \item the final aggregated result stored for the request, equal to the result
@@ -2346,6 +2349,28 @@ needs to be well-documented, with meaningful names for all of the tests.}
 \wss{Most of the verification will be through automated unit testing.  If
   appropriate specific modules can be verified by a non-testing based
   technique.  That can also be documented in this section.}
+
+\subsubsection{Rewards Calculator}
+
+Exercise the calculator specified in the MIS with integer token base units
+and \fixture{PARTICIPATION\_REWARD\_FRACTION} set to 0.20. For each case,
+assert each provider's share and that the shares plus the
+requester refund equal the escrowed reward.
+
+\begin{itemize}
+\item With 19 base units and two eligible participants, one of whom qualifies
+for the performance bonus, the participation pool is rounded down to 3.
+Each receives 1 for participation. The bonus recipient receives 16 more,
+and the requester receives the remaining 1.
+\item With 100 base units, two eligible participants, and no eligible bonus
+recipients, each participant receives 10 and the requester receives 80.
+\item If all included providers have been unregistered by settlement, all
+shares are zero and the requester receives the entire reward. Include a
+provider forcibly unregistered by the reputation update in this check.
+\item If the deadline passes without recorded ground truth, run the fallback with 100 base units
+and eligible aggregation weights of 0.75 and 0.25. The providers receive
+75 and 25 base units under \rref{FR_GroundTruthMissingRewards}.
+\end{itemize}
 
 \subsubsection{Module 1}
 
