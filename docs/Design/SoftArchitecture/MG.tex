@@ -392,8 +392,8 @@ traceability relationships are summarized in Table~\ref{TblRT}.
     \item \textbf{Rewards Calculator (\mref{mRewards}):}
     To satisfy \rref{FR_DistributeRewards},
     \rref{FR_GroundTruthMissingRewards},
-    \rref{FR_RewardTransferFailure}, and
-    \rref{FR_PendingTransferRetry}, this module determines provider
+    \rref{FR_PayoutAccountCreation}, and
+    \rref{FR_RequestCompletion}, this module determines provider
     reward eligibility and calculates the rewards allocated to
     participating providers when a request is resolved. If the ground
     truth was recorded, the calculator allocates the protocol-wide
@@ -1056,14 +1056,9 @@ change.
 & \mref{mRewards}, \mref{mReputation}, \mref{mToken}, \mref{mLifecycle} \\
 \hline
 
-\rref{FR_RewardTransferFailure}, \rref{FR_PendingTransferDeadline},
+\rref{FR_PayoutAccountCheck}, \rref{FR_PayoutAccountCreation},
 \rref{FR_RequestCompletion}
-& \mref{mRewards}, \mref{mLifecycle}, \mref{mToken} \\
-\hline
-
-\rref{FR_PendingTransferNotice}, \rref{FR_PendingTransferRetry}
-& \mref{mProviderUI}, \mref{mChain}, \mref{mTransaction}, \mref{mLifecycle},
-\mref{mToken} \\
+& \mref{mRewards}, \mref{mLifecycle}, \mref{mToken}, \mref{mChain} \\
 \hline
 
 % ---------------- Penalties ----------------
@@ -1419,8 +1414,7 @@ The following decisions shape the interface so far.
   will show how accurate each task's past results were
   (\rref{FR_TaskAccuracy}). These additions are not yet in the prototype.
 \item \textbf{Provider dashboard.} Providers will see their reputation, stake,
-  and rewards for each task, any held rewards they can retry
-  (\rref{FR_ProviderDashboard}), and the resolution time of each accepted
+  and rewards for each task (\rref{FR_ProviderDashboard}), and the resolution time of each accepted
   request still waiting for its ground truth before their reputation and
   rewards are updated.
   This screen has not been designed yet.

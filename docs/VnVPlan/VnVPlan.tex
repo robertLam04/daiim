@@ -59,6 +59,7 @@ Nov 1 & 1.4 & Keira: Added the acceptance, prediction and aggregation system tes
 Nov 2 & 1.5 & Keira: Clarify system tests and remove reference to specific blockchain networks.\\
 Nov 2 & 2.0 & Robert: Finalize formatting.\\
 Dec 27 & 2.1 & Updated reward settlement tests for the participation share and performance bonus.\\
+Dec 28 & 2.2 & Issue \#196: Updated payout tests for token account recreation.\\
 \end{tabularx}
 \caption{Revision History}
 \end{table}
@@ -210,7 +211,7 @@ how they relate to your VnV efforts.}
     \hline
     \textbf{Team Member} & \textbf{Project Role} & \textbf{VnV Responsibilities} \\
     \hline
-    Robert Lam & Team Lead & Schedules reviews, demos and the usability sessions. Runs the structured reviews with Dr. Hassan. Decides when a deliverable’s testing is done. \\
+    Robert Lam & Team Lead & Schedules reviews, demos and the usability sessions. Runs the structured reviews with Dr. Hassan. Decides when a deliverable's testing is done. \\
     Nathan Hum & DevOps and Test Tooling Lead & Maintains GitHub Actions, the linters, coverage reports and branch protection. Maintains the local validator, the funded Devnet test wallets, and shared test fixtures. \\
     Aidan Lao & QA and Inspection Lead & Keeps the review checklists and runs the checklist inspections. Assigns cross-reviews so nobody verifies their own work, for example the reference implementation and the security audit. Makes sure every pull request gets its reviewers and every issue gets closed. \\
     Keira Laskoski & Traceability and Documentation Manager & Records the defects and decisions from reviews. Keeps the traceability tables up to date. Checks that FR numbers match between the SRS and VnV after every revision. Create and run the Cognitive Walkthrough. \\
@@ -1616,8 +1617,7 @@ has submitted these requests for \fixture{TASK-11}:
 \item \fixture{REQ-27}, which is in its commit phase.
 \item \fixture{REQ-28}, which has finished, with every reward transfer successful.
 \item \fixture{REQ-29}, which was cancelled because too few providers accepted it.
-\item \fixture{REQ-30}, which has a final result, but one provider's reward transfer
-failed because its token account was closed.
+\item \fixture{REQ-30}, which has a final result and Completed status after the payout account recreation was used.
 \end{itemize}
 Requester \fixture{RQ-03} has submitted no requests.
 
@@ -1634,21 +1634,17 @@ Requester \fixture{RQ-03} has submitted no requests.
 \begin{itemize}
 \item[1.] The history lists \fixture{REQ-26} to \fixture{REQ-30}, each with its current status:
 accepting providers (\fixture{REQ-26}), collecting predictions (\fixture{REQ-27}), Completed
-(\fixture{REQ-28}), Cancelled (\fixture{REQ-29}), and Pending Transfer (\fixture{REQ-30}).
+(\fixture{REQ-28} and \fixture{REQ-30}), and Cancelled (\fixture{REQ-29}).
 \item[2.] \fixture{REQ-28} shows its final result, the number of included predictions,
 the minimum and maximum included predictions, and the elapsed time.
-\item[3.] \fixture{REQ-30} shows its final result and the same details, even though its
-status is Pending Transfer.
+\item[3.] \fixture{REQ-30} shows its final result and the same details with Completed status.
 \item[4.] \fixture{REQ-26} and \fixture{REQ-29} show their status and no result.
 \item[5.] \fixture{RQ-03}'s history is empty and does not show any of \fixture{RQ-02}'s requests.
 \end{itemize}
 
 \textbf{Test Case Derivation:} \rref{FR_RequestHistory} requires requesters to see the status of each request they
 submitted and, once available, its result. \rref{FR_FinalResultDelivery} and \rref{FR_ResultSpread} list the details returned with
-a result. \rref{FR_RewardTransferFailure} says a failed reward transfer must not affect the requester's access to
-the result, so \fixture{REQ-30} still shows it. \rref{FR_RequestCompletion} only marks a request Completed once every
-transfer has succeeded or been forfeited, which is why \fixture{REQ-30} is Pending
-Transfer and \fixture{REQ-28} is Completed. \rref{FR_MinimumAcceptance} cancels a request that too few providers
+a result. \rref{FR_PayoutAccountCreation} recreates missing provider token accounts as part of payout, so rewards and result settlement are not held. \rref{FR_RequestCompletion} marks \fixture{REQ-30} Completed after rewards are distributed and the unallocated reward is returned. \rref{FR_MinimumAcceptance} cancels a request that too few providers
 accepted, which gives \fixture{REQ-29} its status and no result.
 
 \textbf{How test will be performed:} Set up the five requests by running them to
@@ -1671,7 +1667,7 @@ providers that submit preset predictions, so that the expected results can be
 worked out by hand before the test is run.
 
 The values of \fixture{SLASH\_FRACTION}, \fixture{MINIMUM\_PROVIDER\_STAKE}, \fixture{REPEAT\_OFFENSE\_COUNT},
-\fixture{REPEAT\_OFFENSE\_WINDOW}, and \fixture{PENDING\_TRANSFER\_PERIOD} are
+\fixture{REPEAT\_OFFENSE\_WINDOW}, and \fixture{SETTLEMENT\_PERIOD} are
 defined in the SRS. The tests read them from the deployed program's
 configuration, so they do not need to change if the values change.
 
@@ -1720,66 +1716,43 @@ reward transfers from both the application and the on-chain accounts. Assert
 the payouts and requester refund in token base units, and check the backend
 log for the status checks.
 
-\item{ST-REP-2: A reward transfer fails and is held\\}
+\item{ST-REP-2: Missing provider token accounts are recreated during payout\\}
 
 \textbf{Control:} Automatic
 
 \textbf{Initial State:} The same task, providers, and request as ST-REP-1, with
-two changes: \fixture{P2}'s token account is closed before rewards are
-distributed, so it cannot receive tokens, and \fixture{P3}'s token account is
-also closed. The test controls the validator's clock so that time can be moved
-forward past the pending transfer deadline.
+\fixture{P2}'s token account closed before rewards are distributed.
 
 \textbf{Input:}
 \begin{itemize}
 \item[1.] The providers submit the same predictions as ST-REP-1, and the
 request reaches reward distribution.
-\item[2.] \fixture{P2} opens a new token account and retries its reward transfer
-from the provider dashboard before the pending transfer deadline.
-\item[3.] \fixture{P3} does nothing, and the clock is moved past the pending
-transfer deadline (reward distribution time plus
-\fixture{PENDING\_TRANSFER\_PERIOD}).
+\item[2.] The payout instruction is executed while \fixture{P2}'s associated
+token account is absent.
 \end{itemize}
 
 \textbf{Output:}
 \begin{itemize}
-\item[1.] \fixture{P1}, \fixture{P4}, and \fixture{P5} receive
-198.358898, 240.379824, and 40 tokens, respectively. The requester receives
-the two unallocated base units. The 279.868587 tokens for \fixture{P2} and
-241.392689 tokens for \fixture{P3} stay in the request's escrow,
-both transfers are recorded as unresolved, and the
-request's status is Pending Transfer. The requester can still see the final
-aggregated result.
-\item[2.] \fixture{P2} and \fixture{P3} each receive a notification, and each of
-their dashboards shows the held reward amount and the pending transfer
-deadline.
-\item[3.] After the retry, \fixture{P2}'s new token account holds its expected
-279.868587-token reward, and \fixture{P2}'s transfer is recorded as resolved.
-The request stays in
-Pending Transfer because \fixture{P3}'s transfer is still unresolved.
-\item[4.] After the deadline, \fixture{P3}'s 241.392689-token reward is burned
-(the total burned supply increases by that amount), \fixture{P3}'s transfer is recorded as
-forfeited, and the request's status changes to Completed.
+\item[1.] \fixture{P1}, \fixture{P2}, \fixture{P4}, and \fixture{P5} receive
+198.358898, 279.868587, 240.379824, and 40 tokens, respectively.
+\item[2.] The associated token account for \fixture{P2} is recreated in the
+same transaction as the reward transfer.
+\item[3.] The requester receives the two unallocated base units, no reward remains
+in escrow, and the request status changes to Completed.
 \end{itemize}
 
 \textbf{Test Case Derivation:} This case inherits the pinned reward amounts and
 post-update reputation snapshot from ST-REP-1 under
-\rref{FR_UpdateProviderReputations} and \rref{FR_DistributeRewards}; the
-provider accounts that cannot receive tokens affect transfer status, not the
-calculated shares. \rref{FR_RewardTransferFailure} requires a failed transfer
-to be held in escrow and recorded as unresolved, with the request set to
-Pending Transfer, while other
-transfers and the result are not affected. \rref{FR_PendingTransferNotice} requires a notification and the
-dashboard details. \rref{FR_PendingTransferRetry} allows the provider to retry before the deadline, and
-\rref{FR_PendingTransferDeadline} requires the held reward to be burned at the deadline. \rref{FR_RequestCompletion} only
-allows the request to become Completed once every transfer has succeeded or
-been forfeited, which is why it stays in Pending Transfer after
-\fixture{P2}'s retry.
+\rref{FR_UpdateProviderReputations} and \rref{FR_DistributeRewards}. 
+\rref{FR_PayoutAccountCreation} requires recreation of a missing associated
+token account in the payout transaction. \rref{FR_RequestCompletion} requires
+Completed status only after rewards are distributed and the unallocated reward
+is returned.
 
-\textbf{How test will be performed:} After each input step, read the request's
-status, the escrow balance, each provider's token balance, the transfer
-records, and the total burned supply from the blockchain, and check each
-provider's notifications and dashboard in the application.
+\textbf{How test will be performed:} Close the provider's associated token
+account before payout, execute the reward distribution transaction, then read
+request status, escrow balance, provider token balances, and token-account
+creation and transfer records from the blockchain.
 
 \item{ST-PEN-1: Misbehaving providers in a single request\\}
 
@@ -2378,9 +2351,9 @@ ST-ACC-5 & \rref{FR_StakeReservation}, \rref{FR_StakeReservationRelease}\\
 ST-PRED-1 & \rref{FR_PredictionSubmission}, \rref{FR_PredictionPhaseEnd}, \nfrref{NFR_CommitSalt}\\
 ST-PRED-2 & \rref{FR_PredictionPhaseStart}, \rref{FR_OnePredictionPerProvider}, \rref{FR_PredictionValidation}, \rref{FR_PredictionPhaseEnd}, \rref{FR_MinimumPredictions}, \rref{FR_CancellationCompensation}, \rref{FR_StakeReservationRelease}, \rref{FR_SlashInvalidPrediction}\\
 ST-AGG-1 & \rref{FR_PredictionAggregation}, \rref{FR_PredictionValidation}, \rref{FR_FinalResultDelivery}, \rref{FR_ResultSpread}\\
-ST-AGG-2 & \rref{FR_RequestHistory}, \rref{FR_FinalResultDelivery}, \rref{FR_ResultSpread}, \rref{FR_RewardTransferFailure}, \rref{FR_RequestCompletion}, \rref{FR_MinimumAcceptance}\\
+ST-AGG-2 & \rref{FR_RequestHistory}, \rref{FR_FinalResultDelivery}, \rref{FR_ResultSpread}, \rref{FR_PayoutAccountCreation}, \rref{FR_RequestCompletion}, \rref{FR_MinimumAcceptance}\\
 ST-REP-1 & \rref{FR_UpdateProviderReputations}, \rref{FR_DistributeRewards}, \rref{FR_RequestCompletion}, \saref{SA_RewardValidation}, \saref{SA_ProviderStatusCheck}\\
-ST-REP-2 & \rref{FR_UpdateProviderReputations}, \rref{FR_DistributeRewards}, \rref{FR_RewardTransferFailure}, \rref{FR_PendingTransferNotice}, \rref{FR_PendingTransferRetry}, \rref{FR_PendingTransferDeadline}, \rref{FR_RequestCompletion}\\
+ST-REP-2 & \rref{FR_UpdateProviderReputations}, \rref{FR_DistributeRewards}, \rref{FR_PayoutAccountCreation}, \rref{FR_RequestCompletion}\\
 ST-PEN-1 & \rref{FR_InferenceProviderSlashing}, \rref{FR_SlashInvalidPrediction}, \rref{FR_SlashNoCommit}, \rref{FR_SlashNoReveal}, \rref{FR_ReputationRange}\\
 ST-PEN-2 & \rref{FR_ProviderWillingUnregistration}, \rref{FR_ProviderMinimumStakeUnregistration}, \rref{FR_SlashRepeatedOffenses}, \rref{FR_ProviderForcedUnregistration}, \rref{FR_ProviderUnregistrationStakeReturn}\\
 ST-TRANS-1 & \rref{FR_TransactionAuthorization}, \rref{FR_TransactionPreview}, \rref{FR_TransactionStatus}, \rref{FR_TransactionVerification}, \rref{FR_OnChainRecords}, \saref{SA_BalanceCheck}, \saref{SA_ChargeEqualsAuthorized}\\

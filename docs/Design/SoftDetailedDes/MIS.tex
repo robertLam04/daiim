@@ -703,9 +703,9 @@ modules.
 \subsubsection{Exported Constants}
 \begin{itemize}
 \item \texttt{COMMIT\_PERIOD}, \texttt{REVEAL\_PERIOD},
-  \texttt{PENDING\_TRANSFER\_PERIOD}: Duration -- the length of the commit
-  phase, the reveal phase, and the period after a request's rewards are
-  distributed in which unresolved reward transfers can be retried
+  \texttt{SETTLEMENT\_PERIOD}: Duration -- the length of the commit phase,
+  the reveal phase, and the short settlement period after the ground truth
+  deadline
 \item \texttt{GROUND\_TRUTH\_WAIT\_PERIOD}: Duration -- how long after a
   request's resolution time its ground truth can still be recorded
   (\rref{FR_GroundTruthMissing})
@@ -716,8 +716,7 @@ modules.
 \subsubsection{Exported Types}
 \begin{itemize}
 \item \texttt{RequestStatus} = \{Acceptance, Commit, Reveal, Finalization,
-  AwaitingGroundTruth, Resolution, PendingTransfer, Completed, Failed,
-  Cancelled\}. Finalization means the reveal phase has ended and the
+  AwaitingGroundTruth, Resolution, Completed, Failed, Cancelled\}. Finalization means the reveal phase has ended and the
   predictions are waiting to be aggregated. Resolution means the ground truth
   was recorded or the deadline passed without a recorded value, and settlement
   is waiting to be applied.
@@ -762,9 +761,6 @@ modules.
   \seqsplit{DeadlinePassedError}, \seqsplit{UnauthorizedRelayError},
   \seqsplit{NonConformingGroundTruthError} \\
 \hline
-\seqsplit{retryTransfer} & RequestId, Address & - & \seqsplit{UnknownRequestError},
-  \seqsplit{WrongPhaseError}, \seqsplit{DeadlinePassedError}, \seqsplit{NoUnresolvedTransferError},
-  \seqsplit{TransferFailedError} \\
 \hline
 getStatus & RequestId & \seqsplit{RequestStatus} & \seqsplit{UnknownRequestError} \\
 \hline
@@ -795,9 +791,6 @@ Each request \texttt{r} has these state variables.
 \item \texttt{r.minProviders}, \texttt{r.maxProviders}: $\mathbb{N}$
 \item \texttt{r.deadline}: Timestamp $\cup$ \{$\bot$\} -- the deadline of the
   current phase
-\item \texttt{r.pendingDeadline}: Timestamp $\cup$ \{$\bot$\} -- the deadline
-  for retrying unresolved reward transfers, set when the rewards are
-  distributed
 \item \texttt{r.resolutionTime}, \texttt{r.groundTruthDeadline}: Timestamp --
   when the ground truth is expected, and the last time it can be recorded
 \item \texttt{r.accepted}: sequence of Address, in order of acceptance
@@ -821,8 +814,6 @@ Each request \texttt{r} has these state variables.
   \{$\bot$\} -- the reputation change calculated for each included provider
   when the request is resolved, before the range limit; $\bot$ until then, and
   for every provider if its deadline passed without a recorded ground truth
-\item \texttt{r.unresolved}: Address $\rightarrow$ $\mathbb{N}$ -- rewards held
-  in escrow because their transfer failed
 \end{itemize}
 
 \subsubsection{Environment Variables}
@@ -838,16 +829,14 @@ For every request \texttt{r}:
 \item $|\texttt{r.accepted}| \le \texttt{r.maxProviders}$
 \item every provider with a commitment is in \texttt{r.accepted}, and every
   provider whose outcome is ValidReveal has a commitment
-\item \texttt{r.status} = Completed $\Rightarrow$ \texttt{r.unresolved} is
-  empty
 \item \texttt{r.result} $\neq$ $\bot$ $\Rightarrow$ \texttt{r.status} $\in$
-  \{AwaitingGroundTruth, Resolution, PendingTransfer, Completed\}
+  \{AwaitingGroundTruth, Resolution, Completed\}
 \item \texttt{r.groundTruthDeadline} = \texttt{r.resolutionTime} +
   \texttt{GROUND\_TRUTH\_WAIT\_PERIOD}
 \item \texttt{r.groundTruth} $\neq$ $\bot$ $\Leftrightarrow$
   \texttt{r.groundTruthStatus} = Recorded, and \texttt{r.groundTruthStatus}
   $\neq$ Pending $\Rightarrow$ \texttt{r.status} $\in$ \{Resolution,
-  PendingTransfer, Completed\}
+  Completed\}
 \end{itemize}
 A new request starts in Acceptance with no accepted providers, no result, and
 its ground truth Pending, so the invariant holds initially, and each access
@@ -984,10 +973,6 @@ program preserves it.
     Unavailable and \texttt{r.status} := Resolution. No reputation changes
     for the request (\rref{FR_GroundTruthMissing}).
   \item Resolution: \texttt{resolve(r)}.
-  \item PendingTransfer and \texttt{ChainClock} $\ge$
-    \texttt{r.pendingDeadline}: burn every unresolved reward with
-    \texttt{transfer(RequestEscrow(id), Burn, amount)}, clear
-    \texttt{r.unresolved}, and set \texttt{r.status} := Completed.
   \end{itemize}
 \item exception: \textit{exc} := (the request does not exist $\Rightarrow$
   UnknownRequestError $\mid$ an overflow occurs in a called module
@@ -1014,20 +999,6 @@ program preserves it.
   \texttt{isValidOutput(r.taskId, $G$)} is false $\Rightarrow$
   NonConformingGroundTruthError). Because an exception leaves all state
   unchanged, a rejected value is not recorded.
-\end{itemize}
-
-\noindent \texttt{retryTransfer}(id, provider):
-\begin{itemize}
-\item transition: \texttt{transfer(RequestEscrow(id), Wallet(provider),
-  r.unresolved[provider])}, then remove \texttt{provider} from
-  \texttt{r.unresolved}. If \texttt{r.unresolved} is now empty,
-  \texttt{r.status} := Completed.
-\item exception: \textit{exc} := (\texttt{r.status} $\neq$ PendingTransfer
-  $\Rightarrow$ WrongPhaseError $\mid$ \texttt{ChainClock} $\ge$
-  \texttt{r.pendingDeadline} $\Rightarrow$ DeadlinePassedError $\mid$
-  \texttt{provider} $\notin$ \texttt{r.unresolved} $\Rightarrow$
-  NoUnresolvedTransferError $\mid$ the transfer fails $\Rightarrow$
-  TransferFailedError)
 \end{itemize}
 
 \noindent \texttt{getStatus}(id), \texttt{getOutcome}(id, provider),
@@ -1110,13 +1081,12 @@ program preserves it.
     $c_a \neq \bot$ and $\bot$ otherwise
     (\rref{FR_GroundTruthMissingRewards}).
   \item Transfer each positive share from \texttt{RequestEscrow(id)} to the
-    provider's wallet. If a transfer fails, record the share in
-    \texttt{r.unresolved}. Refund \texttt{remainder} to
+    provider's wallet. If the provider's associated token account no longer
+    exists, recreate it in the same transaction and transfer the reward
+    (\rref{FR_PayoutAccountCreation}). Refund \texttt{remainder} to
     \texttt{r.requester}.
-  \item \texttt{r.pendingDeadline} := \texttt{ChainClock} +
-    \texttt{PENDING\_TRANSFER\_PERIOD} (\rref{FR_PendingTransferDeadline}),
-    and \texttt{r.status} := Completed if \texttt{r.unresolved} is empty,
-    otherwise PendingTransfer.
+  \item Set \texttt{r.status} := Completed once all rewards are distributed and
+    the remainder is refunded (\rref{FR_RequestCompletion}).
   \end{enumerate}
 \end{itemize}
 
@@ -1810,7 +1780,9 @@ None, since the module has no state variables.
   signed by address $a$. Transfers from escrow endpoints are requested only by
   the Provider Registry (\mref{mRegistry}) and the Request Lifecycle
   (\mref{mLifecycle}).
-\item \texttt{mint} is requested only by the program's mint authority.
+\item \texttt{mint} is requested only by the program's mint authority. The DAIIM mint has no freeze authority, so provider accounts cannot be frozen.
+\item Provider payout accounts are Token-2022 associated token accounts, whose ownership cannot be reassigned. 
+\item The account payer pays SOL rent when payout recreates a closed provider account. The implementation may deduct this cost from the provider's reward or accept the risk for the capstone.
 \item Each call is atomic.
 \end{itemize}
 
@@ -1903,8 +1875,6 @@ None.
   results and of each registered provider's predictions, each with the number
   of requests it was calculated over (\rref{FR_TaskAccuracy}). An MAE is
   $\bot$ when its count is 0.
-\item \texttt{PendingTransfer} = (\texttt{requestId}: RequestId,
-  \texttt{amount}: $\mathbb{N}$, \texttt{deadline}: Timestamp)
 \item \texttt{TransactionInfo} = (\texttt{id}: TransactionId,
   \texttt{status}: TransactionStatus, \texttt{time}: Timestamp,
   \texttt{description}: String, \texttt{tokenChange}: $\mathbb{Z}$)
@@ -1951,9 +1921,6 @@ getTask & TaskId & TaskInfo & \seqsplit{UnknownTaskError}, \seqsplit{NetworkUnav
   \seqsplit{NetworkUnavailableError} \\
 \hline
 \seqsplit{getTaskAccuracy} & TaskId & \seqsplit{TaskAccuracy} & \seqsplit{UnknownTaskError},
-  \seqsplit{NetworkUnavailableError} \\
-\hline
-\seqsplit{getPendingTransfers} & Address (provider) & seq of \seqsplit{PendingTransfer} &
   \seqsplit{NetworkUnavailableError} \\
 \hline
 \seqsplit{getTransactionHistory} & Address & seq of \seqsplit{TransactionInfo} &
@@ -2073,12 +2040,9 @@ invariant.
   NetworkUnavailableError)
 \end{itemize}
 
-\noindent \texttt{getPendingTransfers}(provider), \texttt{getTransactionHistory}(a),
-\texttt{getBalances}(a):
+\noindent \texttt{getTransactionHistory}(a), \texttt{getBalances}(a):
 \begin{itemize}
-\item output: \textit{out} := for each request holding an unresolved reward of
-  \texttt{provider}, the request, the held amount, and the transfer deadline;
-  the transactions involving address \texttt{a}, most recent first; the token
+\item output: \textit{out} := the transactions involving address \texttt{a}, most recent first; the token
   and network-currency balances of \texttt{a}
 \item exception: \textit{exc} := (the blockchain cannot be reached
   $\Rightarrow$ NetworkUnavailableError)
@@ -3018,7 +2982,7 @@ and on giving providers a clear view of how they are doing on each task.
 \item \textbf{Chain Observer (\mref{mChain}):} \texttt{listTasks},
   \texttt{getTask}, \texttt{listProviders}, \texttt{getProviderInfo},
   \texttt{listAcceptedRequests}, \texttt{getTaskAccuracy},
-  \texttt{getPendingTransfers}, \texttt{getTransactionHistory},
+  \texttt{getTransactionHistory},
   \texttt{getBalances}, and \texttt{subscribe}.
 \item \textbf{Transaction Manager (\mref{mTransaction}):} the same routines,
   types, and constant as the Requester Interface.
@@ -3059,7 +3023,6 @@ signOut & - & - & - \\
 display & View, TaskId $\cup$ \{$\bot$\} & - & - \\
 register & TaskId & - & - \\
 unregister & TaskId & - & - \\
-\seqsplit{retryReward} & RequestId & - & - \\
 \seqsplit{confirmTransaction} & - & - & - \\
 \seqsplit{cancelTransaction} & - & - & - \\
 \seqsplit{retryTransaction} & - & - & - \\
@@ -3120,9 +3083,7 @@ true after \texttt{init}, and every access program keeps it true.
   \item Dashboard: for each task the provider is registered for, their
     reputation, stake, and rewards earned from \texttt{getProviderInfo}, and
     the resolution time of each request from \texttt{listAcceptedRequests}
-    that has not yet been resolved (\rref{FR_ProviderDashboard}); and for each
-    reward held from \texttt{getPendingTransfers}, the amount and the pending
-    transfer deadline (\rref{FR_PendingTransferNotice}).
+    that has not yet been resolved (\rref{FR_ProviderDashboard}).
   \end{itemize}
 \end{itemize}
 
@@ -3149,21 +3110,13 @@ true after \texttt{init}, and every access program keeps it true.
   deadline among them.
 \end{itemize}
 
-\noindent \texttt{retryReward}(id):
-\begin{itemize}
-\item transition: Prepares a retry of the held reward transfer for request
-  \texttt{id} with \texttt{prepare(RetryReward(id), $\bot$, $\bot$)}
-  (\rref{FR_PendingTransferRetry}).
-\end{itemize}
-
 \subsubsection{Local Functions}
 
 \begin{itemize}
 \item \texttt{prepare} and \texttt{showError}: the same as in the Requester
   Interface.
 \item \texttt{onChange}(event): the same as in the Requester Interface for
-  transactions. If a new reward transfer for the provider is held,
-  \texttt{Screen} also shows a notice (\rref{FR_PendingTransferNotice}). If
+  transactions. If
   a request that included the provider's prediction reaches its deadline
   without recorded ground truth, \texttt{Screen} shows that outcome
   (\rref{FR_GroundTruthMissing}).
