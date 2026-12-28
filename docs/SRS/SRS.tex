@@ -129,6 +129,7 @@ November 5 & 1.1 & Robert: Added commit-reveal scheme - aligned related requirem
 December 20 & 1.2 & Aidan: Changed reputation updates to compare predictions with third-party ground truth instead of the aggregated result. Limited scope to tasks whose ground truth becomes available later, and added ground truth recording and request resolution to the request lifecycle. Ground truth is checked against its source by DAIIM's off-chain ground truth relay, and the on-chain program accepts it only from that relay\\
 December 27 & 1.3 & Defined a protocol-wide participation reward fraction and a performance bonus\\
 December 27 & 1.4 & Added rationale for key stakeholder requirements, clarified inference reliability, and assigned initial values to the remaining auxiliary constants\\
+December 28 & 1.5 & Issue \#196: Replaced failed reward-transfer recovery with payout account validation and in-payout account recreation\\
 \bottomrule
 \end{tabularx}
 
@@ -727,6 +728,7 @@ Provider
 \item System verifies that the provider is properly connected.
 \item System verifies that the provider is not already registered for the task.
 \item System verifies that the provider's wallet holds at least the task's minimum stake.
+\item System verifies that the provider's wallet has a token account able to receive DAIIM tokens.
 \item System requests that the provider consent to the staking and reputation conditions, the public display of the provider's name and reputation, the privacy agreement, and informs the provider that on-chain data is permanent.
 \item Provider consents.
 \item System requests the stake from the provider's wallet, explaining the action and the amount required.
@@ -742,10 +744,11 @@ Provider
 \item 3a. The provider is already registered for the task: the system displays an error and the provider's current registration, and the use case ends.
 \item 3b. The provider was registered before and unregistered: registration proceeds, and the reputation starts at the base reputation regardless of the earlier score.
 \item 4a. The wallet balance is below the minimum stake, or there is not enough SOL for the network fee: the system displays an error showing the shortfall for each, and the use case ends.
-\item 6a. The provider does not consent: the system explains that registration requires consent, nothing is signed or recorded, and the use case ends. The provider may start again.
-\item 8a. The provider declines to sign the stake transaction: no stake is locked, the provider is not registered, and the use case ends. The provider may start again.
-\item 9a. The system detects that the stake does not meet the task's minimum: the transaction is rejected, and no stake is locked.
-\item 9b. The network is unavailable or the transaction fails: no stake is locked and the provider is not registered. The system displays an error stating that no funds moved, and a retry does not create a duplicate registration.
+\item 4b. The provider's wallet does not have a token account able to receive DAIIM tokens: the system rejects registration and displays an error, and the use case ends.
+\item 7a. The provider does not consent: the system explains that registration requires consent, nothing is signed or recorded, and the use case ends. The provider may start again.
+\item 9a. The provider declines to sign the stake transaction: no stake is locked, the provider is not registered, and the use case ends. The provider may start again.
+\item 10a. The system detects that the stake does not meet the task's minimum: the transaction is rejected, and no stake is locked.
+\item 10b. The network is unavailable or the transaction fails: no stake is locked and the provider is not registered. The system displays an error stating that no funds moved, and a retry does not create a duplicate registration.
 \end{itemize}
 
 \textbf{Postconditions}
@@ -755,7 +758,7 @@ Provider
 \item The registration, stake, and provider's consent are recorded and the provider has the transaction identifier.
 \end{itemize}
 
-\textbf{Related Requirements:} \rref{FR_InferenceTaskRegistration}, \rref{FR_InferenceTaskRegistrationStaking}, \rref{FR_ProviderWillingUnregistration}, \rref{FR_TransactionAuthorization}, \rref{FR_TransactionPreview}, \rref{FR_TransactionStatus}, \rref{FR_TransactionVerification}, \rref{FR_OnChainRecords}, \ref{SA_NoDuplicateSubmission}, \ref{SA_BalanceCheck}, \ref{SA_OnChainFundsCheck}, \ref{SA_SignedTransactionsOnly}, \ref{SA_FailureRetry}, \ref{SA_TransactionSimulation}, \nfrref{NFR_ErrorVisibility}, \nfrref{NFR_ProgressStatus}, \nfrref{NFR_TransactionConfirmation}, \nfrref{NFR_PublicPagesPrivacy}, \ref{SA_WalletSigning}, \ref{SA_ErrorMessageTime}.
+\textbf{Related Requirements:} \rref{FR_InferenceTaskRegistration}, \rref{FR_InferenceTaskRegistrationStaking}, \rref{FR_PayoutAccountCheck}, \rref{FR_ProviderWillingUnregistration}, \rref{FR_TransactionAuthorization}, \rref{FR_TransactionPreview}, \rref{FR_TransactionStatus}, \rref{FR_TransactionVerification}, \rref{FR_OnChainRecords}, \ref{SA_NoDuplicateSubmission}, \ref{SA_BalanceCheck}, \ref{SA_OnChainFundsCheck}, \ref{SA_SignedTransactionsOnly}, \ref{SA_FailureRetry}, \ref{SA_TransactionSimulation}, \nfrref{NFR_ErrorVisibility}, \nfrref{NFR_ProgressStatus}, \nfrref{NFR_TransactionConfirmation}, \nfrref{NFR_PublicPagesPrivacy}, \ref{SA_WalletSigning}, \ref{SA_ErrorMessageTime}.
 
 \refstepcounter{ucnum} \label{UC_SubmitRequest}
 \subsection{\ucref{UC_SubmitRequest}: Submit an inference request for a task}
@@ -1027,22 +1030,17 @@ to each provider.
 \begin{itemize}
 \item 2a. A provider's calculated share is zero: The system informs the provider and skips the transfer.
 \item 2b. A portion of the reward cannot be allocated under \rref{FR_DistributeRewards}: The on-chain program returns that amount to the requester.
-\item 3a. Provider wallet is no longer valid or accessible: System keeps that provider's reward in escrow, records the transfer as unresolved, sets the request status to ``Pending Transfer'', and notifies the provider of the held reward and the pending transfer deadline. Transfers to the other providers continue as normal.
-  \begin{itemize}
-  \item 3a1. The provider retries the transfer before the pending transfer deadline, once their wallet can receive it: System transfers the held reward and records the transfer as resolved. Use case resumes at step 4.
-  \item 3a2. The transfer is still unresolved at the pending transfer deadline: System burns the held reward and records the transfer as forfeited.
-  \end{itemize}
+\item 2c. A provider's token account no longer exists: The on-chain program recreates the token account and transfers the reward in the same transaction, as specified by \rref{FR_PayoutAccountCreation}. Transfers to the other providers continue as normal.
 \end{itemize}
 
 \textbf{Postconditions}
 \begin{itemize}
-\item Each positive reward share has been transferred or forfeited. Any
-forfeited share has been burned, and any unallocated funds under
+\item Each positive reward share has been transferred. Any unallocated funds under
 \rref{FR_DistributeRewards} have been returned to the requester.
 \item No tokens for the request remain in escrow, and the request status is ``Completed''.
 \end{itemize}
 
-\textbf{Related Requirements:} \rref{FR_DistributeRewards}, \rref{FR_GroundTruthMissingRewards}, \rref{FR_RewardTransferFailure}--\rref{FR_RequestCompletion}, \rref{FR_ProviderDashboard}, \rref{FR_OnChainRecords}, \ref{SA_NoDuplicateSubmission}, \ref{SA_RewardValidation}, \ref{SA_ProviderStatusCheck}, \nfrref{NFR_AggregationArithmeticErrors}, \nfrref{NFR_FinalState}, \nfrref{NFR_TransactionConfirmation}.
+\textbf{Related Requirements:} \rref{FR_DistributeRewards}, \rref{FR_GroundTruthMissingRewards}, \rref{FR_PayoutAccountCreation}, \rref{FR_RequestCompletion}, \rref{FR_ProviderDashboard}, \rref{FR_OnChainRecords}, \ref{SA_NoDuplicateSubmission}, \ref{SA_RewardValidation}, \ref{SA_ProviderStatusCheck}, \nfrref{NFR_AggregationArithmeticErrors}, \nfrref{NFR_FinalState}, \nfrref{NFR_TransactionConfirmation}.
 
 \refstepcounter{ucnum} \label{UC_CancelRequest}
 \subsection{\ucref{UC_CancelRequest}: Cancel an inference request with too few participating providers}
@@ -1222,6 +1220,8 @@ The functional requirements are grouped by the area of DAIIM they describe.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_InferenceTaskRegistration}:] The system shall allow authenticated users to register as inference providers for an inference task by staking the required minimum amount of tokens. Upon registration, the on-chain program shall create a provider entry for the provider's wallet address and store the provider's reputation and stake in that entry.
 
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_PayoutAccountCheck}:] The system shall reject a provider registration if the provider's wallet does not have a token account able to receive DAIIM tokens.
+
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_InferenceTaskRegistrationStaking}:] When a provider registers for an inference task, the system shall lock the required minimum stake for that task in escrow. The system shall return the provider's stake when the applicable conditions for releasing it are met.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_ProviderWillingUnregistration}:] The system shall allow registered inference providers to unregister from an inference task, provided that every inference request they accepted for that task has been cancelled, has failed, or has had its rewards distributed under \rref{FR_DistributeRewards} or \rref{FR_GroundTruthMissingRewards}. Upon unregistration, the provider shall be removed from the list of registered providers for the task, and the provider's remaining stake shall be returned or burned according to \rref{FR_ProviderUnregistrationStakeReturn}.
@@ -1332,15 +1332,9 @@ The functional requirements are grouped by the area of DAIIM they describe.
 
 \item[FR\refstepcounter{reqnum}\thereqnum \label{FR_DistributeRewards}:] After updating reputations under \rref{FR_UpdateProviderReputations}, the system shall automatically share PARTICIPATION\_REWARD\_FRACTION of the request reward equally among providers whose valid predictions were included in the aggregate and who remain registered for the task. The system shall distribute the remaining reward among those providers whose reputation change before the range limit in Appendix~A is zero or positive, in proportion to their updated reputations. The system shall return any unallocated reward to the requester.
 
-\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_RewardTransferFailure}:] If a reward transfer to a provider fails because the provider's wallet is invalid or cannot receive tokens, the system shall keep that provider's reward in escrow, record the transfer as unresolved, and set the request's status to Pending Transfer. Transfers to other providers and the requester's access to the final aggregated result shall not be affected.
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_PayoutAccountCreation}:] If a provider's token account no longer exists when rewards are distributed, the system shall recreate it as part of the same transaction that transfers the reward.
 
-\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_PendingTransferNotice}:] When a reward transfer is recorded as unresolved, the system shall notify the provider and show the held reward amount and the request's pending transfer deadline on the provider's dashboard.
-
-\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_PendingTransferRetry}:] While a request is in Pending Transfer, the system shall allow a provider with an unresolved transfer to retry it. If the retried transfer succeeds, the system shall record the transfer as resolved.
-
-\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_PendingTransferDeadline}:] Each inference request shall have a pending transfer deadline equal to the time its rewards are distributed under \rref{FR_DistributeRewards} or \rref{FR_GroundTruthMissingRewards}, plus PENDING\_TRANSFER\_PERIOD. If a reward transfer is still unresolved at this deadline, the system shall burn the held reward and record the transfer as forfeited.
-
-\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_RequestCompletion}:] The system shall set an inference request's status to Completed only after every reward transfer for the request has either succeeded or been forfeited under \rref{FR_PendingTransferDeadline}.
+\item[FR\refstepcounter{reqnum}\thereqnum \label{FR_RequestCompletion}:] The system shall set an inference request's status to Completed once its rewards have been distributed and any unallocated reward has been returned to the requester.
 \end{itemize}
 
 \subsection{Penalties}
@@ -1485,8 +1479,7 @@ Inference Request & Request ID & Identifier & Unique request identifier\\
  & Requester wallet & Address & Wallet of the requester\\
  & Input data & JSON & Data submitted for inference\\
  & Cost & Number & Offered payment\\
- & Status & Status & Current request state and phase. Phase statuses include Acceptance, Commit, Reveal, Awaiting Ground Truth, and Resolution. Final states are Completed, Failed, and Cancelled. Pending Transfer means at least one reward transfer is unresolved\\
- & Unresolved transfers & List & Provider wallets and reward amounts held in escrow until transferred or burned\\
+ & Status & Status & Current request state and phase. Phase statuses include Acceptance, Commit, Reveal, Awaiting Ground Truth, and Resolution. Final states are Completed, Failed, and Cancelled\\
  & Provider commitments & Provider-to-hash list & Commitment digest submitted by each accepted provider\\
  & Commit times & Provider-to-timestamp list & Time each commitment was recorded\\
  & Commit statuses & Provider-to-status list & Whether each accepted provider committed before the commit phase ended\\
@@ -1617,7 +1610,7 @@ be covered in the Verification and Validation document.}
 
 \noindent \begin{itemize}
 
-\item[NFR\refstepcounter{nfrnum}\thenfrnum \label{NFR_FinalState}:] An inference request shall reach a final state (Completed, Failed, Cancelled) and all escrowed tokens shall be deposited, slashed, or burned before the final deadline for the request has elapsed, verified through simulation. The final deadline is the request's pending transfer deadline (\rref{FR_PendingTransferDeadline}); its latest possible time is GROUND\_TRUTH\_WAIT\_PERIOD plus PENDING\_TRANSFER\_PERIOD after the request's resolution time (\rref{FR_TaskResolutionDelay}).
+\item[NFR\refstepcounter{nfrnum}\thenfrnum \label{NFR_FinalState}:] An inference request shall reach a final state (Completed, Failed, Cancelled) and all escrowed tokens shall be deposited, slashed, or burned before the final deadline for the request has elapsed, verified through simulation. The final deadline is the request's ground truth deadline (\rref{FR_GroundTruthMissing}) plus SETTLEMENT\_PERIOD.
 
 \end{itemize}
 
@@ -1777,14 +1770,14 @@ Stakeholder Req & Use Case & Functional Req \\
 \srref{SR_ProviderParticipation} & \ucref{UC_BrowseMarketplace}, \ucref{UC_ProviderRegistration}, \ucref{UC_AcceptRequest}, \ucref{UC_SubmitPrediction}, \ucref{UC_UnregisterProvider}
   & \rref{FR_TaskBrowsing}, \rref{FR_InferenceTaskRegistration}, \rref{FR_InferenceTaskRegistrationStaking}, \rref{FR_ProviderWillingUnregistration}, \rref{FR_AcceptancePeriodStart}, \rref{FR_RequestInputDistribution}, \rref{FR_PredictionPhaseStart}, \rref{FR_PredictionSubmission}, \rref{FR_PredictionValidation}, \rref{FR_PredictionPhaseEnd} \\[0.5em]
 
-\srref{SR_ProviderProfit} & \ucref{UC_DistributeRewards}
-  & \rref{FR_DistributeRewards}, \rref{FR_GroundTruthMissingRewards}, \rref{FR_RewardTransferFailure}--\rref{FR_PendingTransferRetry}, \rref{FR_ProviderDashboard} \\[0.5em]
+\srref{SR_ProviderProfit} & \ucref{UC_ProviderRegistration}, \ucref{UC_DistributeRewards}
+  & \rref{FR_PayoutAccountCheck}, \rref{FR_DistributeRewards}, \rref{FR_GroundTruthMissingRewards}, \rref{FR_PayoutAccountCreation}, \rref{FR_RequestCompletion}, \rref{FR_ProviderDashboard} \\[0.5em]
 
 \srref{SR_RewardAccuracy} & \ucref{UC_RecordGroundTruth}, \ucref{UC_UpdateReputation}, \ucref{UC_DistributeRewards}, \ucref{UC_UnregisterProvider}
   & \rref{FR_TaskGroundTruth}, \rref{FR_ProviderWillingUnregistration}, \rref{FR_GroundTruthSourceCheck}, \rref{FR_GroundTruthVerification}, \rref{FR_GroundTruthRelayAuthority}, \rref{FR_OneGroundTruth}, \rref{FR_GroundTruthMissing}, \rref{FR_UpdateProviderReputations}--\rref{FR_DistributeRewards}, \rref{FR_InferenceProviderSlashing}--\rref{FR_ProviderForcedUnregistration}, \ref{SA_RewardValidation}, \ref{SA_ProviderStatusCheck} \\[0.5em]
 
-\srref{SR_AutomaticPayment} & \ucref{UC_DistributeRewards}
-  & \rref{FR_InferenceTaskRegistrationStaking}, \rref{FR_DistributeRewards}, \rref{FR_GroundTruthMissingRewards}, \rref{FR_RewardTransferFailure}--\rref{FR_RequestCompletion}, \rref{FR_OnChainRecords}, \ref{SA_RewardValidation} \\[0.5em]
+\srref{SR_AutomaticPayment} & \ucref{UC_ProviderRegistration}, \ucref{UC_DistributeRewards}
+  & \rref{FR_InferenceTaskRegistrationStaking}, \rref{FR_PayoutAccountCheck}, \rref{FR_DistributeRewards}, \rref{FR_GroundTruthMissingRewards}, \rref{FR_PayoutAccountCreation}, \rref{FR_RequestCompletion}, \rref{FR_OnChainRecords}, \ref{SA_RewardValidation} \\[0.5em]
 
 \srref{SR_DataPrivacy} & \ucref{UC_SubmitRequest}, \ucref{UC_AcceptRequest}
   & \rref{FR_RequestInputDistribution}, \rref{FR_InputAccessRestriction}, \rref{FR_InputNotOnChain} \\[0.5em]
@@ -1813,6 +1806,7 @@ Functional Req & Nonfunctional Req \\
 \rref{FR_TaskResolutionDelay}--\rref{FR_ResolutionDelayFloor} & \nfrref{NFR_FinalState} \\
 \rref{FR_TaskBrowsing} & \nfrref{NFR_TwoClickAccess}, \nfrref{NFR_PublicPagesPrivacy} \\
 \rref{FR_InferenceTaskRegistrationStaking} & \nfrref{NFR_FinalState} \\
+\rref{FR_PayoutAccountCheck} & \nfrref{NFR_ErrorVisibility}, \nfrref{NFR_TransactionConfirmation} \\
 \rref{FR_ProviderDashboard} & \nfrref{NFR_TwoClickAccess} \\
 \rref{FR_RequestSubmission} & \nfrref{NFR_ConcurrentRequests} \\
 \rref{FR_RequestValidation} & \nfrref{NFR_ErrorVisibility}, \ref{SA_ErrorMessageTime} \\
@@ -1831,8 +1825,8 @@ Functional Req & Nonfunctional Req \\
 \rref{FR_GroundTruthMissing}--\rref{FR_GroundTruthMissingRewards} & \nfrref{NFR_FinalState}, \nfrref{NFR_AggregationArithmeticErrors} \\
 \rref{FR_TaskAccuracy} & \nfrref{NFR_TwoClickAccess}, \nfrref{NFR_PublicPagesPrivacy} \\
 \rref{FR_UpdateProviderReputations}, \rref{FR_ReputationRange} & \nfrref{NFR_ReputationWeightedAggregate}, \nfrref{NFR_AggregationArithmeticErrors}, \nfrref{NFR_GroundTruthReputationUpdate}, \nfrref{NFR_AccurateMinority} \\
-\rref{FR_DistributeRewards} & \nfrref{NFR_AggregationArithmeticErrors}, \nfrref{NFR_FinalState} \\
-\rref{FR_RewardTransferFailure}--\rref{FR_RequestCompletion} & \nfrref{NFR_FinalState} \\
+\rref{FR_DistributeRewards}, \rref{FR_PayoutAccountCreation} & \nfrref{NFR_AggregationArithmeticErrors}, \nfrref{NFR_FinalState} \\
+\rref{FR_RequestCompletion} & \nfrref{NFR_FinalState} \\
 \rref{FR_InferenceProviderSlashing}--\rref{FR_ProviderForcedUnregistration} & \nfrref{NFR_FinalState}, \nfrref{NFR_AggregationArithmeticErrors} \\
 \rref{FR_TransactionStatus} & \nfrref{NFR_ProgressStatus}, \nfrref{NFR_TransactionConfirmation}, \nfrref{NFR_ErrorVisibility}, \ref{SA_ErrorMessageTime} \\
 \rref{FR_TransactionVerification} & \nfrref{NFR_TransactionConfirmation} \\
@@ -1983,24 +1977,9 @@ that a task is not a good fit and exit without excessive financial loss, while
 making reputation resets through repeated unregistration and re-registration
 costly enough to discourage continued abuse.
 
-\subsection{Unresolved Reward Transfers}
+\subsection{Reward Transfer Reliability}
 
-A reward transfer can fail if a provider's wallet can no longer receive tokens.
-Holding the reward indefinitely would keep tokens in escrow forever and break
-\nfrref{NFR_FinalState}. Instead, the request moves to Pending Transfer, the
-provider can retry until the pending transfer deadline, and any reward still
-unclaimed is then burned (\rref{FR_RewardTransferFailure}--\rref{FR_RequestCompletion}).
-This gives every request a fixed final deadline that is known when the request
-is submitted: the request's resolution time, plus GROUND\_TRUTH\_WAIT\_PERIOD, plus
-PENDING\_TRANSFER\_PERIOD.
-
-The requester still receives the final result during Pending Transfer, since a
-provider's wallet problem has nothing to do with the result. The request is not
-marked Completed until every transfer is settled, so its status always shows
-whether tokens remain in escrow. The unclaimed reward is burned rather than
-refunded, because the requester has already received the service they paid for,
-and rather than redistributed, because that would change other providers'
-rewards after they were paid.
+DAIIM prevents failed reward transfers instead of recovering from them. Provider token accounts are checked at registration (\rref{FR_PayoutAccountCheck}) and recreated at payout if they have since been closed (\rref{FR_PayoutAccountCreation}). This removes the need for held rewards, retries, and forfeiture.
 
 \subsection{Reputation Based on Ground Truth} \label{sec_RationaleGroundTruth}
 
@@ -2367,7 +2346,7 @@ Supervisor Demonstration and Requirements Review & Demonstrate a complete reques
 \hline
 Usability Study 1 & Run a pilot session, then the usability study (NFR-USE-1) with 5 to 8 new users on Devnet. Record the problems found as issues. & Final Demonstration & Feb.~22 \\
 \hline
-Edge Cases and Usability Fixes & Add retries and deadlines for failed reward transfers, reputation-based stake return, and unregistration of repeat offenders. Fix the problems found in Usability Study~1. & Final Demonstration & Mar.~1 \\
+Edge Cases and Usability Fixes & Add reputation-based stake return and unregistration of repeat offenders. Fix the problems found in Usability Study~1. & Final Demonstration & Mar.~1 \\
 \hline
 User Documentation & Write the user guide and the instructions for deploying the programs and running a provider. & Final Documentation & Mar.~1 \\
 \hline
@@ -2409,7 +2388,7 @@ Their values are defined in this section for easy maintenance.}
 \item REPEAT\_OFFENSE\_COUNT: the number of slashing offences that causes a provider to be unregistered (\rref{FR_SlashRepeatedOffenses}). Initial value: 3 offenses.
 \item COMMIT\_PERIOD: the protocol-wide maximum time for accepted providers to submit commitments after the acceptance period ends (\rref{FR_ProtocolCommitPeriod}). Initial value: 60 seconds.
 \item REVEAL\_PERIOD: the protocol-wide maximum time for committed providers to reveal after the commit phase ends (\rref{FR_ProtocolRevealPeriod}). Initial value: 60 seconds.
-\item PENDING\_TRANSFER\_PERIOD: the time after a request's rewards are distributed during which unresolved reward transfers can be retried before the held reward is burned (\rref{FR_PendingTransferDeadline}). Initial value: 48 hours.
+\item SETTLEMENT\_PERIOD: the short period after the request's ground truth deadline during which rewards are distributed and the request reaches its final state. Initial value: 1 hour.
 \item GROUND\_TRUTH\_WAIT\_PERIOD: the protocol-wide time after a request's resolution time during which the system accepts its ground truth (\rref{FR_GroundTruthMissing}). Initial value: 24 hours.
 \item PARTICIPATION\_REWARD\_FRACTION: the protocol-wide fraction of the request reward allocated to participation under \rref{FR_DistributeRewards}. The fraction is in $[0,1]$ with an initial value of 0.20.
 \item REPEAT\_OFFENSE\_WINDOW: the number of most recent accepted inference requests over which slashing offences are counted (\rref{FR_SlashRepeatedOffenses}). Initial value: 10 requests.
@@ -2576,7 +2555,7 @@ For example, one of DAIIM's main goals is to provide reliable aggregated inferen
   \textbf{Keira}: 
   Of the courses I have taken throughout my undergraduate degree, I believe the following three will help my team be successful in this capstone project:
   \begin{itemize}
-    \item \textbf{(Software Design III – Large System Design):} 
+    \item \textbf{(Software Design III -- Large System Design):} 
     In this course, I learned crucial information about sustainable architectures, methodology of making software architecture decisions, and gained experience designing and developing a complex full-stack program. This included identifying requirements, creating a development plan, and implementing the system. I can use the knowledge and experience gained from this course to navigate the design process, making design decisions, and the implementation of the capstone project.
 
     \item \textbf{4C03 (Computer Networks and Security):}
